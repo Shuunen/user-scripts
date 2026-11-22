@@ -2,7 +2,7 @@ import {
   buildRankIndex,
   countPeers,
   encodeTrackerUrl,
-  getRatioPerPeriod,
+  getAveragePerPeriod,
   getSeedingScore,
   getSeedingScores,
   getTierBounds,
@@ -135,24 +135,24 @@ test('qbit-aio encode tracker url C : several non ascii chars', () => {
   expect(encodeTrackerUrl('http://a.org/​​announce')).toBe('http://a.org/%E2%80%8B%E2%80%8Bannounce')
 })
 
-test('qbit-aio ratio per period A : 2 ratio in 14 days is 1 per week', () => {
-  expect(getRatioPerPeriod(2, 14 * 86_400, 7)).toBe(1)
+test('qbit-aio average per period A : 2 GiB in 14 days is 1 per week', () => {
+  expect(getAveragePerPeriod(2, 14 * 86_400, 7)).toBe(1)
 })
 
-test('qbit-aio ratio per period B : 3 ratio in 60 days is 1.5 per month', () => {
-  expect(getRatioPerPeriod(3, 60 * 86_400, 30)).toBe(1.5)
+test('qbit-aio average per period B : 3 GiB in 60 days is 1.5 per month', () => {
+  expect(getAveragePerPeriod(3, 60 * 86_400, 30)).toBe(1.5)
 })
 
-test('qbit-aio ratio per period C : a torrent younger than the period is not extrapolated', () => {
-  expect(getRatioPerPeriod(1, 60, 7)).toBe(1)
+test('qbit-aio average per period C : a torrent younger than the period is not extrapolated', () => {
+  expect(getAveragePerPeriod(1, 60, 7)).toBe(1)
 })
 
-test('qbit-aio ratio per period E : 3 days old with 3 ratio gives 3 per week, not 7', () => {
-  expect(getRatioPerPeriod(3, 3 * 86_400, 7)).toBe(3)
+test('qbit-aio average per period E : 3 days old with 3 GiB gives 3 per week, not 7', () => {
+  expect(getAveragePerPeriod(3, 3 * 86_400, 7)).toBe(3)
 })
 
-test('qbit-aio ratio per period D : unknown ratio gives 0', () => {
-  expect(getRatioPerPeriod(-1, 14 * 86_400, 7)).toBe(0)
+test('qbit-aio average per period D : unknown total gives 0', () => {
+  expect(getAveragePerPeriod(-1, 14 * 86_400, 7)).toBe(0)
 })
 
 test('qbit-aio tier bounds A : 8 values give a quarter each', () => {

@@ -9,7 +9,7 @@
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=qbittorrent.org
 // @namespace    https://github.com/Shuunen
 // @require      https://cdn.jsdelivr.net/gh/Shuunen/user-scripts@master/src/utils.js
-// @version      1.2.0
+// @version      1.3.0
 // ==/UserScript==
 
 /* v8 ignore file */
@@ -56,6 +56,9 @@ const regex = {
 
 const secondsPerDay = 86_400
 
+// the web ui shows sizes in GiB, 1024³ bytes
+const bytesPerGib = 1024 ** 3
+
 // the tiers of the seed health column, from the worst to the best
 const tierEmojis = ['🔴', '🟠', '🟡', '🟢']
 
@@ -66,20 +69,20 @@ const activityEmojis = ['👴', '👧🏼', '👶🏻']
 const tiersCacheTime = 1000
 
 // how often to look for the torrent table until it is ready, and when to give up, in ms
-const ratioColumnsPollTime = 10
-const ratioColumnsPollTimeout = 30_000
+const columnsPollTime = 10
+const columnsPollTimeout = 30_000
 
-// the columns we add to the torrent table, `days` is the period length the average ratio is expressed in
-const ratioColumns = [
-  { caption: 'Ratio / week', days: 7, name: 'ratio_per_week' },
-  { caption: 'Ratio / month', days: 30, name: 'ratio_per_month' },
+// the columns we add to the torrent table, `days` is the period length the average uploaded amount is expressed in
+const uploadColumns = [
+  { caption: 'GiB / week', days: 7, name: 'uploaded_per_week' },
+  { caption: 'GiB / month', days: 30, name: 'uploaded_per_month' },
 ]
 
-// the seeding column, its score blends the ratio per week, the ratio per month & the last activity
+// the seeding column, its score blends the GiB uploaded per week, the GiB uploaded per month & the last activity
 const seedingColumn = { caption: 'Seed health', name: 'seeding' }
 
 // the names of all the columns we add to the torrent table
-const addedColumnNames = [...ratioColumns.map(({ name }) => name), seedingColumn.name]
+const addedColumnNames = [...uploadColumns.map(({ name }) => name), seedingColumn.name]
 
 // the tracker status reported by the api for a working tracker
 const workingStatus = 2
@@ -207,17 +210,17 @@ function getTierEmoji(value, bounds, emojis = tierEmojis) {
 }
 
 /**
- * Average ratio earned per period since the torrent was added, the api only exposes the lifetime ratio so a real "last N days" is not possible
- * the age is floored to the period itself so a young torrent is never extrapolated : under a week old, its ratio per week is just its ratio so far
- * @param {number} ratio the lifetime ratio of the torrent, -1 when unknown
+ * Average of a lifetime total per period since the torrent was added, the api only exposes lifetime totals so a real "last N days" is not possible
+ * the age is floored to the period itself so a young torrent is never extrapolated : under a week old, its figure per week is just its total so far
+ * @param {number} total the lifetime total of the torrent, like the bytes uploaded, negative when unknown
  * @param {number} ageSeconds how long ago the torrent was added, in seconds
  * @param {number} periodDays the length of the period in days, like 7 for a week
- * @returns {number} the average ratio per period, 0 when the ratio is unknown
+ * @returns {number} the average total per period, 0 when the total is unknown
  */
-function getRatioPerPeriod(ratio, ageSeconds, periodDays) {
-  if (ratio < 0) return 0
+function getAveragePerPeriod(total, ageSeconds, periodDays) {
+  if (total < 0) return 0
   const ageDays = Math.max(ageSeconds / secondsPerDay, periodDays)
-  return ratio / (ageDays / periodDays)
+  return total / (ageDays / periodDays)
 }
 
 /**
@@ -277,19 +280,19 @@ function getSeedingScores(metrics) {
 
 /**
  * List the criteria of a torrent that feed its seeding score, higher is better
- * @param {{ full_data: { added_on: number, last_activity?: number, ratio: number } }} row the torrent row
- * @returns {number[]} the ratio per week, the ratio per month & the unix time of the last activity
+ * @param {{ full_data: { added_on: number, last_activity?: number, uploaded: number } }} row the torrent row
+ * @returns {number[]} the bytes uploaded per week, the bytes uploaded per month & the unix time of the last activity
  */
 function getSeedingMetrics(row) {
   const age = Date.now() / 1000 - row.full_data.added_on
-  return [getRatioPerPeriod(row.full_data.ratio, age, 7), getRatioPerPeriod(row.full_data.ratio, age, 30), Math.max(row.full_data.last_activity ?? 0, 0)]
+  return [getAveragePerPeriod(row.full_data.uploaded, age, 7), getAveragePerPeriod(row.full_data.uploaded, age, 30), Math.max(row.full_data.last_activity ?? 0, 0)]
 }
 
 /**
  * Build the seeding scorer of a torrents table, the rank index is cached as a cell is rendered for each row, and rebuilt from the current rows once stale
  * the score of a row is computed from the index, not looked up by row, so a row the web ui just replaced or added never reads as 0
  * @param {typeof torrentsTable} table the torrents table
- * @returns {{ getScore: (row: { full_data: { added_on: number, last_activity?: number, ratio: number } }) => number, listScores: () => number[] }} gives the score of a row, and the scores of all the rows
+ * @returns {{ getScore: (row: { full_data: { added_on: number, last_activity?: number, uploaded: number } }) => number, listScores: () => number[] }} gives the score of a row, and the scores of all the rows
  */
 function createSeedingScorer(table) {
   let cache = { at: 0, index: /** @type {number[][]} */ ([]) }
@@ -339,7 +342,7 @@ function tintLastActivity(table) {
   /**
    * Render the native cell, then prefix it with the age emoji
    * @param {HTMLElement} td the cell to fill
-   * @param {{ full_data: { added_on: number, last_activity?: number, ratio: number } }} row the torrent row
+   * @param {{ full_data: { added_on: number, last_activity?: number, uploaded: number } }} row the torrent row
    */
   column.updateTd = (td, row) => {
     nativeUpdateTd(td, row)
@@ -363,8 +366,31 @@ function isTorrentsTableReady() {
  * Check if our columns are registered in the torrent table
  * @returns {boolean} true when all our columns exist
  */
-function torrentsTableHasRatioColumns() {
+function torrentsTableHasAddedColumns() {
   return isTorrentsTableReady() && addedColumnNames.every(name => torrentsTable.columns[name] !== undefined)
+}
+
+/**
+ * Add our columns to the right click menu of the table header, so they can be toggled like the native ones
+ * the web ui builds that menu once at startup and calling its setup again stacks a second click handler on the same menu, which toggles every column twice, so the entries are added in place
+ * @param {typeof torrentsTable} table the torrents table
+ */
+function addHeaderMenuEntries(table) {
+  const { menu, options } = table.headerContextMenu
+  for (const { caption, name } of [...uploadColumns, seedingColumn]) {
+    if (menu.querySelector(`a[href="#${name}"]`) !== null) continue
+    const icon = document.createElement('img')
+    icon.src = 'images/checked-completed.svg' // the checkmark shown when the column is visible, the web ui toggles its visibility
+    const link = document.createElement('a')
+    link.href = `#${name}`
+    link.append(icon, caption)
+    const item = document.createElement('li')
+    item.append(link)
+    menu.append(item)
+    options.actions[name] = () => {
+      table.showColumn(name, table.columns[name]?.visible === '0')
+    }
+  }
 }
 
 // the headers we already wired the sort on, to never wire one twice
@@ -391,7 +417,7 @@ function QbitAio() {
   /**
    * Add our computed columns to the torrent table, it is a no-op if they are already there
    */
-  function addRatioColumns() {
+  function addColumns() {
     if (!isTorrentsTableReady()) {
       utils.debug('torrent table not ready yet, will retry on next trigger')
       return
@@ -399,12 +425,12 @@ function QbitAio() {
     const table = torrentsTable
     wireHeaderSort(table)
     if (tintLastActivity(table)) table.rerender()
-    if (torrentsTableHasRatioColumns()) return // the common case on every trigger, nothing to build
+    if (torrentsTableHasAddedColumns()) return // the common case on every trigger, nothing to build
     const scorer = createSeedingScorer(table)
     const pickSeedingTier = createTierPicker(() => scorer.listScores())
     const specs = [
-      ...ratioColumns.map(({ caption, days, name }) => {
-        const getRowValue = (/** @type {{ full_data: { added_on: number, ratio: number } }} */ row) => getRatioPerPeriod(row.full_data.ratio, Date.now() / 1000 - row.full_data.added_on, days)
+      ...uploadColumns.map(({ caption, days, name }) => {
+        const getRowValue = (/** @type {{ full_data: { added_on: number, uploaded: number } }} */ row) => getAveragePerPeriod(row.full_data.uploaded, Date.now() / 1000 - row.full_data.added_on, days) / bytesPerGib
         return { caption, getRowValue, name, render: (/** @type {number} */ value) => value.toFixed(2) }
       }),
       { ...seedingColumn, getRowValue: scorer.getScore, render: (/** @type {number} */ value) => `${pickSeedingTier(value)} ${value}` },
@@ -414,12 +440,12 @@ function QbitAio() {
       table.newColumn(name, '', caption, 100, true)
       const column = /** @type {TorrentsTableColumn | undefined} */ (table.columns[name]) // the cast resets the narrowing of the check above
       if (column === undefined) continue
-      column.dataProperties = ['ratio', 'added_on', 'last_activity']
+      column.dataProperties = ['uploaded', 'added_on', 'last_activity']
       column.getRowValue = getRowValue
       /**
        * Render the cell of a torrent row
        * @param {HTMLElement} td the cell to fill
-       * @param {{ full_data: { added_on: number, ratio: number } }} row the torrent row
+       * @param {{ full_data: { added_on: number, uploaded: number } }} row the torrent row
        */
       column.updateTd = (td, row) => {
         const text = render(getRowValue(row))
@@ -428,9 +454,9 @@ function QbitAio() {
       }
     }
     table.updateTableHeaders()
-    table.setupHeaderMenu()
+    addHeaderMenuEntries(table)
     table.rerender()
-    utils.debug('added the ratio per week, ratio per month & seed health columns')
+    utils.debug('added the GiB per week, GiB per month & seed health columns')
   }
   /**
    * List the tracker urls currently displayed in the details panel
@@ -633,7 +659,7 @@ function QbitAio() {
     utils.log(`start because "${reason}"`)
     utils.hideElements(uselessSelectors, 'useless')
     addMenuItems()
-    addRatioColumns()
+    addColumns()
   }
   utils.injectStyles(styles)
   watchTrackersRightClicks()
@@ -654,24 +680,24 @@ function QbitAio() {
    * Add our columns the moment the torrent table is ready, not after the debounce : the web ui restores the sort column it saved, and if that is one of ours
    * its first sync crashes on a column that does not exist yet
    */
-  function addRatioColumnsASAP() {
+  function addColumnsASAP() {
     const timer = setInterval(() => {
       if (!isTorrentsTableReady()) return // silent, this runs every few ms until the web ui is up
       try {
-        addRatioColumns()
+        addColumns()
       } catch (error) {
         clearInterval(timer) // never loop on a failure
         utils.error('failed to add the columns', error)
         return
       }
-      if (torrentsTableHasRatioColumns()) clearInterval(timer)
-    }, ratioColumnsPollTime)
+      if (torrentsTableHasAddedColumns()) clearInterval(timer)
+    }, columnsPollTime)
     setTimeout(() => {
       clearInterval(timer)
-      if (!torrentsTableHasRatioColumns()) utils.debug('gave up waiting for the torrent table, the columns will be added on the next trigger')
-    }, ratioColumnsPollTimeout)
+      if (!torrentsTableHasAddedColumns()) utils.debug('gave up waiting for the torrent table, the columns will be added on the next trigger')
+    }, columnsPollTimeout)
   }
-  addRatioColumnsASAP()
+  addColumnsASAP()
   globalThis.addEventListener('scroll', () => startDebounced('scroll'))
   utils.onPageChange(() => startDebounced('page-change'))
   document.addEventListener('DOMContentLoaded', () => {
@@ -685,13 +711,14 @@ function QbitAio() {
 if (globalThis.window) QbitAio()
 else
   module.exports = {
+    addHeaderMenuEntries,
     buildRankIndex,
     countLower,
     countPeers,
     createSeedingScorer,
     createTierPicker,
     encodeTrackerUrl,
-    getRatioPerPeriod,
+    getAveragePerPeriod,
     getRemovedTrackers,
     getSeedingMetrics,
     getSeedingScore,
@@ -704,6 +731,6 @@ else
     isTorrentsTableReady,
     isUselessTracker,
     tintLastActivity,
-    torrentsTableHasRatioColumns,
+    torrentsTableHasAddedColumns,
     wireHeaderSort,
   }
