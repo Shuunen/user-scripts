@@ -33,20 +33,22 @@ declare const Appwrite: typeof import('appwrite')
 declare const torrentsTable: {
   columns: TorrentsTableColumn[] & Record<string, TorrentsTableColumn | undefined>
   getCurrentTorrentID: () => string | undefined
+  headerContextMenu: { menu: HTMLElement; options: { actions: Record<string, () => void> } }
   newColumn: (...args: [name: string, style: string, caption: string, defaultWidth: number, defaultVisible: boolean]) => void
   fixedTableHeader: HTMLElement
   rerender: () => void
-  rows: Map<string, { full_data: { added_on: number; last_activity?: number; ratio: number } }>
+  rows: Map<string, { full_data: { added_on: number; last_activity?: number; uploaded: number } }>
   setSortedColumn: (name: string) => void
-  setupHeaderMenu: () => void
+  showColumn: (name: string, show: boolean) => void
   updateTableHeaders: () => void
 }
 
 /** A column of the qBittorrent torrents table, `getRowValue` & `updateTd` are meant to be overridden */
 declare type TorrentsTableColumn = {
   dataProperties: string[]
-  getRowValue: (row: { full_data: { added_on: number; last_activity?: number; ratio: number } }) => number
-  updateTd: (td: HTMLElement, row: { full_data: { added_on: number; last_activity?: number; ratio: number } }) => void
+  visible: string
+  getRowValue: (row: { full_data: { added_on: number; last_activity?: number; uploaded: number } }) => number
+  updateTd: (td: HTMLElement, row: { full_data: { added_on: number; last_activity?: number; uploaded: number } }) => void
 }
 
 declare const qBittorrent: {
