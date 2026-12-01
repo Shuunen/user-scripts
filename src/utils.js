@@ -26,10 +26,34 @@ const Result = {
  */
 
 /**
+ * The result of a step, its value can be anything because it is given to the next step
+ * @typedef {{ ok: true, value: any } | { ok: false, error: string }} StepResult
+ */
+
+/**
+ * The look of a button : the primary one is the accent color, the secondary one is white with a border, the error one is red
+ * @typedef {'error' | 'primary' | 'secondary'} ButtonKind
+ */
+
+/**
  * Collection of utility functions to help with common tasks in my user scripts.
  */
 class Shuutils {
+  automationStopMessage = 'Auto-remplissage arrêté à ta demande'
   id = ''
+  /** The colors shared by the interfaces added to the sites : the accent of the fake cursor, the highlights and the primary buttons, the error of the stop button, and neutral ones */
+  theme = {
+    accent: 'rgb(49, 195, 102)',
+    accentGlow: 'rgba(49, 195, 102, 0.55)',
+    accentGlowFaded: 'rgba(49, 195, 102, 0)',
+    error: '#d32f2f',
+    errorShadow: 'rgba(211, 47, 47, 0.45)',
+    neutral: '#344054',
+    neutralBorder: '#d0d5dd',
+  }
+  monthNames = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
+  /** Reset of the default style of a popover : the side panels of the sites live in the top layer of the browser, only other popovers can go in front of them */
+  popoverReset = { background: 'transparent', border: 'none', inset: 'auto', margin: '0', overflow: 'visible', padding: '0' }
   Result = Result
   version = '2.7.0'
   willDebug = false
@@ -43,6 +67,610 @@ class Shuutils {
     this.id = id
     this.willDebug = willDebug
     this.debug('using Shuutils', this.version)
+  }
+  /** @type {{ highlighted?: { animation: Animation, element: HTMLElement, outline: string, outlineOffset: string }, isStopped: boolean, ui?: { cursor: HTMLElement, stopButton: HTMLElement } }} the state of the visible automation : fake cursor, highlighted element and stop button */
+  // oxlint-disable-next-line typescript/prefer-readonly
+  #automation = { isStopped: false }
+  /**
+   * Stop the automation when the user presses escape
+   * @param {KeyboardEvent} event the keyboard event
+   * @returns {void}
+   */
+  // oxlint-disable-next-line typescript/prefer-readonly
+  #onEscape = event => {
+    if (event.key === 'Escape') this.stopAutomation()
+  }
+  /**
+   * Remove the highlight of the previously targeted element and restore its own outline
+   * @returns {void}
+   */
+  #clearHighlight() {
+    const { highlighted } = this.#automation
+    if (highlighted === undefined) return
+    highlighted.animation.cancel()
+    highlighted.element.style.outline = highlighted.outline
+    highlighted.element.style.outlineOffset = highlighted.outlineOffset
+    this.#automation.highlighted = undefined
+  }
+  /**
+   * Get the point where the fake cursor should go to target an element : the left part of the wide elements, the center of the others
+   * @param {HTMLElement} element the targeted element
+   * @returns {{ left: number, top: number }} the position of the tip of the cursor in the viewport
+   */
+  #getTargetPoint(element) {
+    const { height, left, top, width } = element.getBoundingClientRect()
+    return { left: left + Math.min(width / 2, 40), top: top + height / 2 }
+  }
+  /**
+   * Make an element spawn with a soft organic pop : it grows with a little overshoot, like a drop that settles
+   * @param {HTMLElement} element the element to animate
+   * @returns {void}
+   * @example utils.animateSpawn(button)
+   */
+  animateSpawn(element) {
+    if (this.isReducedMotion()) return
+    element.animate(
+      [
+        { filter: 'blur(6px)', offset: 0, opacity: 0, transform: 'translateY(10px) scale(0.5, 0.7)' },
+        { filter: 'blur(0)', offset: 0.55, opacity: 1, transform: 'translateY(-3px) scale(1.08, 0.96)' },
+        { offset: 0.75, transform: 'translateY(1px) scale(0.98, 1.03)' },
+        { offset: 0.9, transform: 'translateY(0) scale(1.01, 0.995)' },
+        { filter: 'blur(0)', offset: 1, opacity: 1, transform: 'translateY(0) scale(1)' },
+      ],
+      { duration: 700, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'backwards' },
+    )
+  }
+  /**
+   * Put an element in the top layer of the browser, above the side panels and dialogs that live there too
+   * @param {HTMLElement} element the element, already added to the page
+   * @returns {void}
+   * @example utils.bringToFront(banner)
+   */
+  bringToFront(element) {
+    element.popover = 'manual'
+    if (element.matches(':popover-open')) element.hidePopover()
+    element.showPopover()
+  }
+  /**
+   * Find an element and click it like a user would do, with the fake cursor if an automation is running
+   * @param {string} selector the selector of the element to click
+   * @param {typeof HTMLElement} type the expected element type
+   * @returns {Promise<MessageResult>} the result
+   * @example await utils.clickElement('button.save', HTMLButtonElement)
+   */
+  async clickElement(selector, type = HTMLElement) {
+    const { error, value: element } = Result.unwrap(await this.getElement(selector, type))
+    if (error !== undefined) return Result.error(error)
+    await this.clickLikeHuman(element)
+    return Result.ok('')
+  }
+  /**
+   * Click an element like a user : the fake cursor goes there, a ring shows the click, then the click happens
+   * @param {HTMLElement} element the element to click
+   * @returns {Promise<void>} nothing
+   * @example await utils.clickLikeHuman(button)
+   */
+  async clickLikeHuman(element) {
+    await this.pointAt(element)
+    if (this.#automation.isStopped) return // l'arrêt demandé pendant le déplacement du curseur ne doit pas laisser passer un dernier clic
+    const cursor = this.#automation.ui?.cursor
+    if (cursor !== undefined && !this.isReducedMotion()) {
+      const ring = document.createElement('div')
+      ring.dataset.shuAutomation = 'true'
+      const { left, top } = this.#getTargetPoint(element)
+      Object.assign(ring.style, this.popoverReset, {
+        border: `3px solid ${this.theme.accent}`,
+        borderRadius: '50%',
+        height: '28px',
+        left: `${left - 14}px`,
+        pointerEvents: 'none',
+        position: 'fixed',
+        top: `${top - 14}px`,
+        width: '28px',
+        zIndex: '2147483646',
+      })
+      document.body.append(ring)
+      this.bringToFront(ring)
+      ring
+        .animate(
+          [
+            { opacity: 0.9, transform: 'scale(0.3)' },
+            { opacity: 0, transform: 'scale(2.4)' },
+          ],
+          { duration: 500, easing: 'ease-out' },
+        )
+        .addEventListener('finish', () => ring.remove())
+      cursor.animate([{ transform: `${cursor.style.transform} scale(1)` }, { transform: `${cursor.style.transform} scale(0.8)` }, { transform: `${cursor.style.transform} scale(1)` }], { duration: 250 })
+    }
+    element.click()
+  }
+  /**
+   * Hide the fake cursor and the stop button, the automation is over
+   * @returns {void}
+   * @example utils.endAutomation()
+   */
+  endAutomation() {
+    this.#clearHighlight()
+    this.#automation.ui?.cursor.remove()
+    this.#automation.ui?.stopButton.remove()
+    this.#automation.ui = undefined
+    this.#automation.isStopped = false
+    document.removeEventListener('keydown', this.#onEscape)
+  }
+  /**
+   * Find a field, point it and fill it
+   * @param {{ selector: string, type: typeof HTMLInputElement | typeof HTMLTextAreaElement, value: string | number, isTypedLikeHuman?: boolean }} field the selector and the expected type of the field, the value to set, and if it is typed char by char (it does not work in the textareas : nothing appears)
+   * @returns {Promise<MessageResult>} the result
+   * @example await utils.fillField({ selector: '#name', type: HTMLInputElement, value: 'hello' })
+   */
+  async fillField({ isTypedLikeHuman = false, selector, type, value }) {
+    this.log(`filling "${selector}" with "${value}"`)
+    const { error, value: field } = Result.unwrap(await this.getElement(selector, type))
+    if (error !== undefined) return Result.error(error)
+    await this.pointAt(field)
+    if (this.#automation.isStopped) return Result.error(this.automationStopMessage) // l'arrêt demandé pendant le déplacement du curseur ne doit pas laisser remplir un dernier champ
+    if (isTypedLikeHuman) await this.fillLikeHuman(field, String(value))
+    else await this.fillInput(field, value)
+    return Result.ok('')
+  }
+  /**
+   * Turn a clipboard read failure into a short readable message, the browser ones are very long and in english
+   * @param {unknown} error the error thrown when reading the clipboard
+   * @returns {string} the message, like "Presse-papiers inaccessible : cliquez sur la page"
+   * @example utils.getClipboardErrorMessage(new Error('Document is not focused')) // returns 'Presse-papiers inaccessible : cliquez sur la page'
+   */
+  getClipboardErrorMessage(error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (/not focused/iu.test(message)) return 'Presse-papiers inaccessible : cliquez sur la page'
+    if (/denied|not\s?allowed/iu.test(message)) return 'Accès au presse-papiers refusé'
+    return 'Presse-papiers illisible'
+  }
+  /**
+   * Get the last day of a month
+   * @param {{ month: number, year: number }} month the month from 1 to 12, like { month: 11, year: 2026 }
+   * @returns {{ day: number, month: number, year: number }} the last day, like { day: 30, month: 11, year: 2026 }
+   * @example utils.getLastDay({ month: 2, year: 2028 }) // returns { day: 29, month: 2, year: 2028 }
+   */
+  getLastDay({ month, year }) {
+    return { day: new Date(year, month, 0).getDate(), month, year }
+  }
+  /**
+   * Check if the user asked the system to reduce the animations
+   * @returns {boolean} true if the animations should be reduced
+   */
+  isReducedMotion() {
+    return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches
+  }
+  /**
+   * Check if the user asked to stop the running automation
+   * @returns {boolean} true if the automation must stop
+   */
+  get isAutomationStopped() {
+    return this.#automation.isStopped
+  }
+  /**
+   * Return "s" when the count needs a plural, in french 0 and 1 are singular
+   * @param {number} count the count
+   * @returns {string} "s" or an empty string
+   * @example utils.plural(2) // returns 's'
+   */
+  plural(count) {
+    return count > 1 ? 's' : ''
+  }
+  /**
+   * Move the fake cursor to an element and highlight it, so the user sees where the script is working
+   * @param {HTMLElement} element the element the script is about to use
+   * @returns {Promise<void>} nothing
+   * @example await utils.pointAt(input)
+   */
+  async pointAt(element) {
+    this.#clearHighlight()
+    element.scrollIntoView({ block: 'nearest' })
+    const { ui } = this.#automation
+    if (ui === undefined) return // hors automatisation rien ne retirerait la surbrillance
+    this.#automation.highlighted = {
+      animation: element.animate([{ boxShadow: `0 0 0 2px ${this.theme.accentGlow}` }, { boxShadow: `0 0 0 10px ${this.theme.accentGlowFaded}` }], { duration: 900, iterations: Number.POSITIVE_INFINITY }),
+      element,
+      outline: element.style.outline,
+      outlineOffset: element.style.outlineOffset,
+    }
+    element.style.outline = `3px solid ${this.theme.accent}`
+    element.style.outlineOffset = '3px'
+    const { cursor } = ui
+    this.bringToFront(cursor) // the side panels of the sites live in the top layer, the cursor has to go back in front of them
+    this.bringToFront(ui.stopButton)
+    const { left, top } = this.#getTargetPoint(element)
+    const isReduced = this.isReducedMotion()
+    cursor.style.transition = isReduced ? 'none' : 'transform 600ms cubic-bezier(0.22, 1, 0.36, 1)'
+    cursor.style.transform = `translate(${left - 3}px, ${top - 2}px)`
+    await this.sleep(isReduced ? 100 : 600)
+  }
+  /**
+   * Show the fake cursor and a big stop button : the user can stop the automation at any time, with the button or the escape key
+   * @param {HTMLElement} from the element the fake cursor starts from
+   * @returns {void}
+   * @example utils.startAutomation(startButton)
+   */
+  startAutomation(from) {
+    this.endAutomation()
+    this.#automation.isStopped = false
+    const cursor = document.createElement('div')
+    cursor.dataset.shuAutomation = 'true'
+    Object.assign(cursor.style, this.popoverReset, { height: '28px', left: '0', pointerEvents: 'none', position: 'fixed', top: '0', width: '28px', zIndex: '2147483647' })
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    for (const [name, value] of Object.entries({ height: '28', viewBox: '0 0 24 24', width: '28' })) svg.setAttribute(name, value)
+    svg.style.filter = 'drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35))'
+    const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+    arrow.setAttribute('d', 'M3 2l7.5 19 2.6-7.9L21 10.5z')
+    for (const [name, value] of Object.entries({ fill: '#fff', stroke: '#1f2937', 'stroke-linejoin': 'round', 'stroke-width': '1.6' })) arrow.setAttribute(name, value)
+    svg.append(arrow)
+    cursor.append(svg)
+    const { left, top } = this.#getTargetPoint(from)
+    cursor.style.transform = `translate(${left - 3}px, ${top - 2}px)`
+    document.body.append(cursor)
+    this.bringToFront(cursor)
+    const button = this.createButton({ kind: 'error', label: "⏹ Arrêter l'auto-remplissage (Échap)" })
+    button.dataset.shuAutomation = 'true'
+    Object.assign(button.style, this.popoverReset)
+    this.styleButton(button, 'error') // the reset of the popover removed the background
+    Object.assign(button.style, {
+      boxShadow: `0 8px 24px ${this.theme.errorShadow}`,
+      font: '800 18px / 24px Nunito, "Helvetica Neue", sans-serif',
+      left: '0',
+      marginInline: 'auto',
+      padding: '16px 40px',
+      position: 'fixed',
+      right: '0',
+      top: '16px',
+      width: 'fit-content',
+      zIndex: '2147483647',
+    })
+    button.addEventListener('click', () => {
+      this.stopAutomation()
+    })
+    document.body.append(button)
+    this.bringToFront(button)
+    this.#automation.ui = { cursor, stopButton: button }
+    this.animateSpawn(button)
+    document.addEventListener('keydown', this.#onEscape)
+  }
+  /**
+   * Ask the running automation to stop : the running step ends and the next ones of runSteps are skipped, does nothing when no automation is running
+   * @returns {void}
+   * @example utils.stopAutomation()
+   */
+  stopAutomation() {
+    if (this.#automation.ui === undefined) return // nothing to stop
+    this.#automation.isStopped = true
+    this.#automation.ui.stopButton.textContent = 'Arrêt en cours…'
+  }
+  /**
+   * Get the style of a kind of button, the only place where the buttons of all the user scripts are designed
+   * @param {ButtonKind} kind the kind of button
+   * @returns {Record<string, string>} the style properties
+   */
+  #getButtonStyle(kind) {
+    const base = { border: '1px solid transparent', borderRadius: '9999px', color: 'white', cursor: 'pointer', font: '800 14px / 20px Nunito, "Helvetica Neue", sans-serif', padding: '4px 24px' }
+    const kinds = {
+      error: { backgroundColor: this.theme.error },
+      primary: { backgroundColor: this.theme.accent },
+      secondary: { backgroundColor: 'white', border: `1px solid ${this.theme.neutralBorder}`, color: this.theme.neutral },
+    }
+    return { ...base, ...kinds[kind] }
+  }
+  /**
+   * Create a button with the look shared by all the user scripts
+   * @param {{ attributes?: Record<string, string>, id?: string, kind?: ButtonKind, label?: string, title?: string }} options the id, the label, the tooltip, the kind and the attributes to add
+   * @returns {HTMLButtonElement} the button, not added to the page yet
+   * @example const button = utils.createButton({ id: 'my-button', label: 'Go' })
+   */
+  createButton({ attributes = {}, id = '', kind = 'primary', label = '', title = '' } = {}) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.id = id
+    button.textContent = label
+    button.title = title
+    for (const [name, value] of Object.entries(attributes)) button.setAttribute(name, value)
+    this.styleButton(button, kind)
+    return button
+  }
+  /**
+   * Give the shared look to a button, even one that belongs to the site
+   * @param {HTMLElement} button the button to style
+   * @param {ButtonKind} kind the kind of button
+   * @returns {void}
+   * @example utils.styleButton(siteButton, 'secondary')
+   */
+  styleButton(button, kind) {
+    Object.assign(button.style, this.#getButtonStyle(kind))
+  }
+  /**
+   * Update a button : its text, its tooltip, its kind, and if it can be clicked
+   * @param {HTMLButtonElement} button the button to update
+   * @param {{ disabled?: boolean, kind?: ButtonKind, text: string, title?: string }} state what the button should look like
+   * @returns {void}
+   * @example utils.updateButton(button, { disabled: true, kind: 'error', text: 'Nope', title: 'Why not' })
+   */
+  updateButton(button, { disabled = false, kind = 'primary', text, title = '' }) {
+    button.disabled = disabled
+    button.title = title
+    button.textContent = text
+    this.styleButton(button, kind)
+    button.style.cursor = disabled ? 'not-allowed' : 'pointer'
+  }
+  /**
+   * Check that some css selectors still find something, to fail early and tell exactly which ones the site changed
+   * @param {Record<string, string>} selectors all the selectors by name
+   * @param {string[]} names the names of the selectors to check
+   * @returns {Promise<MessageResult>} the result, the error lists the broken selectors
+   * @example await utils.checkSelectors({ save: 'button.save', title: 'h1' }, ['save', 'title'])
+   */
+  async checkSelectors(selectors, names) {
+    const checks = await Promise.all(
+      names.map(async name => {
+        const result = await this.getElement(selectors[name] ?? '', HTMLElement)
+        return { isFound: result.ok, name }
+      }),
+    )
+    const broken = checks.filter(check => !check.isFound).map(check => check.name)
+    return broken.length > 0 ? Result.error(`Le site a changé son interface, ces sélecteurs ne trouvent plus rien : ${broken.join(', ')}`) : Result.ok('')
+  }
+  /**
+   * Click the element that has exactly the wanted text, like a user would do
+   * @param {string} selector the selector of the candidates
+   * @param {string} text the exact text of the element to click
+   * @returns {Promise<MessageResult>} the result
+   * @example await utils.clickByText('button', 'Enregistrer')
+   */
+  async clickByText(selector, text) {
+    const { error, value: element } = Result.unwrap(await this.getElementByText(selector, text))
+    if (error !== undefined) return Result.error(error)
+    await this.clickLikeHuman(element)
+    return Result.ok('')
+  }
+  /**
+   * Find the first element that has exactly the wanted text
+   * @param {string} selector the selector of the candidates
+   * @param {string} text the exact text of the element, spaces around are ignored
+   * @returns {HTMLElement | undefined} the element found, undefined if none matches
+   * @example const option = utils.findByText('li', 'Gaz')
+   */
+  findByText(selector, text) {
+    return this.findAll(selector, document, true).find(item => item.textContent?.trim() === text)
+  }
+  /**
+   * Format a date like dd/mm/yyyy
+   * @param {{ day: number, month: number, year: number }} date the date, like { day: 30, month: 11, year: 2026 }
+   * @returns {string} the date, like "30/11/2026"
+   * @example utils.formatDate({ day: 5, month: 3, year: 2026 }) // returns '05/03/2026'
+   */
+  formatDate({ day, month, year }) {
+    return `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`
+  }
+  /**
+   * Get an element that has exactly the wanted text, waiting for the candidates to appear
+   * @template {typeof HTMLElement} T
+   * @param {string} selector the selector of the candidates
+   * @param {string} text the exact text of the element
+   * @param {T} type the expected element type
+   * @returns {Promise<{ ok: true, value: InstanceType<T> } | { ok: false, error: string }>} the element or an error
+   * @example const { value: button } = utils.Result.unwrap(await utils.getElementByText('button', 'Enregistrer', HTMLButtonElement))
+   */
+  async getElementByText(selector, text, type = /** @type {T} */ (HTMLElement)) {
+    const { error } = Result.unwrap(await this.getElement(selector, type))
+    if (error !== undefined) return Result.error(error)
+    let element = this.findAll(selector, document, true).find(item => item instanceof type && item.textContent?.trim() === text)
+    for (let attempt = 0; element === undefined && attempt < 10; attempt += 1) {
+      // les candidats peuvent apparaître avant celui qu'on cherche, on laisse la page finir de s'afficher
+      // oxlint-disable-next-line no-await-in-loop
+      await this.sleep(100)
+      element = this.findAll(selector, document, true).find(item => item instanceof type && item.textContent?.trim() === text)
+    }
+    return element instanceof type ? Result.ok(/** @type {InstanceType<T>} */ (element)) : Result.error(`Élément "${text}" introuvable sur la page`)
+  }
+  /**
+   * Get the label of a month like "novembre 2026"
+   * @param {{ month: number, year: number }} month the month from 1 to 12, like { month: 11, year: 2026 }
+   * @returns {string} the label, like "novembre 2026"
+   * @example utils.getMonthLabel({ month: 2, year: 2026 }) // returns 'février 2026'
+   */
+  getMonthLabel({ month, year }) {
+    return `${this.monthNames[month - 1]} ${year}`
+  }
+  /**
+   * Call a function each time the user comes back to the page : the focus, the mouse and the visibility are not always ready right away, so it also retries a few times
+   * @param {() => void} refresh the function to call, it must be fast and safe to call often
+   * @param {number} intervalMs the delay between two calls while the page has the focus
+   * @returns {() => void} a function that stops all of it
+   * @example const stop = utils.onUserReturn(() => refresh())
+   */
+  onUserReturn(refresh, intervalMs = 2000) {
+    /** @type {ReturnType<typeof setTimeout>[]} */
+    let timers = []
+    let lastRun = 0
+    const run = () => {
+      const now = Date.now()
+      if (now - lastRun < 500) return // mouseover fires on every element crossed, do not stack timers
+      lastRun = now
+      for (const timer of timers) clearTimeout(timer)
+      timers = [0, 300, 1000, 2000].map(delay => setTimeout(refresh, delay))
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') run()
+    }
+    globalThis.addEventListener('focus', run)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    document.addEventListener('mouseover', run)
+    const interval = setInterval(() => {
+      if (document.hasFocus()) refresh()
+    }, intervalMs)
+    return () => {
+      globalThis.removeEventListener('focus', run)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      document.removeEventListener('mouseover', run)
+      clearInterval(interval)
+      for (const timer of timers) clearTimeout(timer)
+    }
+  }
+  /**
+   * Watch the clipboard : tell when its content changes, or the reason why it can not be read, checked each time the user comes back to the page
+   * @param {(clipboard: MessageResult) => void} onChange called with the clipboard text or the error, once at start then only when it changes
+   * @param {HTMLElement} [owner] when this element leaves the page, the watch stops by itself
+   * @returns {{ check: () => Promise<void>, stop: () => void }} check reads the clipboard right now, stop ends the watch
+   * @example const { check, stop } = utils.watchClipboard(({ value }) => console.log(value), button)
+   */
+  watchClipboard(onChange, owner) {
+    let last = ''
+    let sequence = 0
+    const check = async () => {
+      sequence += 1
+      const current = sequence
+      const clipboard = await this.readClipboardSafe()
+      if (current !== sequence) return // a more recent read exists, its result is the one to use
+      const key = JSON.stringify(clipboard)
+      if (key === last) return
+      last = key
+      onChange(clipboard)
+    }
+    const stop = this.onUserReturn(() => {
+      if (owner?.isConnected === false) stop()
+      else void check()
+    })
+    void check()
+    return { check, stop }
+  }
+  /**
+   * Run a function at the start, then each time something happens on the page, debounced so it is not called too often
+   * The function must be safe to run many times : do nothing when the work is already done, and do not add elements on each run
+   * @param {(reason: string) => void} start the function to run, with the reason why it runs : "page-start" or "page-" followed by the name of the event, like "page-scroll" or "page-url"
+   * @param {{ events?: ('click' | 'focus' | 'mutation' | 'scroll' | 'url')[], wait?: number }} options the events that trigger it, "mutation", "scroll" and "url" change by default, and the time to wait in ms after a trigger
+   * @returns {(reason: string) => Promise<void>} the debounced function, call it with a reason to run it on demand
+   * @example utils.onPageChange(reason => augmentItems(reason))
+   * @example utils.onPageChange(init, { events: ['url'], wait: 1000 })
+   */
+  onPageChange(start, { events = ['mutation', 'scroll', 'url'], wait = 500 } = {}) {
+    const debounced = /** @type {(reason: string) => Promise<void>} */ (this.debounce(start, wait))
+    /** @type {(reason: string) => Promise<void>} */
+    const safe = async reason => {
+      try {
+        await debounced(reason)
+      } catch (error) {
+        this.warn(`onPageChange : "${reason}" failed`, error)
+      }
+    }
+    if (events.includes('scroll')) globalThis.addEventListener('scroll', () => void safe('page-scroll'))
+    if (events.includes('click')) globalThis.addEventListener('click', () => void safe('page-click'))
+    if (events.includes('focus')) globalThis.addEventListener('focus', () => void safe('page-focus'))
+    if (events.includes('url')) this.onUrlChange(() => void safe('page-url'), document.location.href)
+    if (events.includes('mutation')) this.onPageMutation(() => void safe('page-mutation'))
+    void safe('page-start')
+    return safe
+  }
+  /**
+   * Parse the spreadsheet cells found in a text, like the ones copied from Google Sheets : one line per row, one tab per cell
+   * @param {string} text the text, like the clipboard content
+   * @returns {{ ok: true, value: string[][] } | { ok: false, error: string }} the rows of cells, blank lines are ignored
+   * @example utils.parseClipboardTable('a\tb\nc\td') // returns { ok: true, value: [['a', 'b'], ['c', 'd']] }
+   */
+  parseClipboardTable(text) {
+    if (text.trim() === '') return Result.error('Presse-papiers vide')
+    if (!text.includes('\t')) return Result.error('Le presse-papiers ne contient pas de cellules de tableur')
+    return Result.ok(
+      text
+        .split(/\r?\n/u)
+        .filter(line => line.trim() !== '')
+        .map(line => line.split('\t')),
+    )
+  }
+  /**
+   * Wait a bit, as a step that can be chained with the others in runSteps
+   * @param {number} ms the time to wait
+   * @returns {Promise<MessageResult>} an ok result once the time has passed
+   * @example await utils.runSteps([() => utils.clickElement('button'), () => utils.pause(500)])
+   */
+  async pause(ms) {
+    await this.sleep(ms)
+    return Result.ok('')
+  }
+  /**
+   * Find the index of a month from its name, ignoring the case, the accents and the abbreviations
+   * @param {string} label the month name, like "Novembre", "nov." or "février"
+   * @returns {number} the index from 0 to 11, -1 when it is not a month
+   * @example utils.findMonthIndex('Nov.') // returns 10
+   */
+  findMonthIndex(label) {
+    const clean = this.removeAccents(label.toLowerCase()).replace(/\.$/u, '')
+    if (clean.length < 3) return -1
+    const matches = this.monthNames.flatMap((name, index) => (this.removeAccents(name).startsWith(clean) ? [index] : []))
+    return matches.length === 1 ? matches[0] : -1 // "jui" could be juin or juillet, better to fail than to pick the wrong month
+  }
+  /**
+   * Pick a date with a calendar : open it, show the right month, click the right day
+   * @param {{ calendar: { days: string, head: string, next: string, previous: string }, date: { day: number, month: number, year: number }, openSelector: string }} options the selector that opens the calendar, the selectors inside it (days buttons, month title, next and previous month buttons) and the date to pick
+   * @returns {Promise<MessageResult>} the result
+   * @example await utils.pickDate({ calendar: { days: '.day', head: '.title', next: '.next', previous: '.prev' }, date: { day: 31, month: 12, year: 2026 }, openSelector: '.open' })
+   */
+  pickDate({ calendar, date, openSelector }) {
+    const target = date.year * 12 + date.month
+    const showMonth = async () => {
+      for (let attempt = 0; attempt < 36; attempt += 1) {
+        // le titre est relu à chaque tour : le calendrier peut le recréer à chaque changement de mois
+        // oxlint-disable-next-line no-await-in-loop
+        const { error, value: head } = Result.unwrap(await this.getElement(calendar.head, HTMLElement))
+        if (error !== undefined) return Result.error(error)
+        const [label = '', year = ''] = head.textContent.trim().split(/\s+/u)
+        const monthIndex = this.findMonthIndex(label)
+        if (monthIndex === -1 || year === '' || Number.isNaN(Number(year))) return Result.error(`Mois du calendrier illisible : "${head.textContent.trim()}"`)
+        const current = Number(year) * 12 + monthIndex + 1
+        if (current === target) return Result.ok('')
+        // oxlint-disable-next-line no-await-in-loop
+        const { error: navError } = Result.unwrap(await this.clickElement(current > target ? calendar.previous : calendar.next))
+        if (navError !== undefined) return Result.error(navError)
+        // oxlint-disable-next-line no-await-in-loop
+        await this.sleep(100)
+      }
+      return Result.error(`Impossible d'afficher le mois ${this.getMonthLabel(date)} dans le calendrier`)
+    }
+    const clickDay = async () => {
+      const matches = this.findAll(calendar.days, document, true).filter(item => item.textContent?.trim() === String(date.day))
+      const dayButton = date.day > 15 ? matches.at(-1) : matches[0] // les jours des mois voisins sont affichés avant le 1er et après le dernier jour
+      if (dayButton === undefined) return Result.error(`Jour ${date.day} introuvable dans le calendrier`)
+      await this.clickLikeHuman(dayButton)
+      return this.pause(300)
+    }
+    return this.runSteps([() => this.clickElement(openSelector), showMonth, clickDay])
+  }
+  /**
+   * Read the clipboard as a result, with a short readable french error instead of the long browser one
+   * @returns {Promise<MessageResult>} the clipboard content or the reason why it can not be read
+   * @example const { error, value: text } = utils.Result.unwrap(await utils.readClipboardSafe())
+   */
+  async readClipboardSafe() {
+    try {
+      return Result.ok(await this.readClipboard())
+    } catch (error) {
+      return Result.error(this.getClipboardErrorMessage(error))
+    }
+  }
+  /**
+   * Run an automation : show the fake cursor and the stop button, run the task, hide them, then tell the user how it went
+   * @param {HTMLElement} from the element the fake cursor starts from
+   * @param {() => Promise<MessageResult>} task the task to run, use runSteps inside to make it stoppable
+   * @returns {Promise<MessageResult>} the result of the task
+   * @example await utils.runAutomation(button, () => utils.runSteps([fillName, save]))
+   */
+  async runAutomation(from, task) {
+    this.startAutomation(from)
+    /** @type {MessageResult} */
+    let result = Result.error('')
+    try {
+      result = await task()
+    } finally {
+      this.endAutomation()
+    }
+    if (Result.unwrap(result).error === this.automationStopMessage) this.showLog(this.automationStopMessage)
+    else this.showResult(result)
+    return result
   }
   /**
    * Adds a toast notification to the document body.
@@ -161,13 +789,25 @@ class Shuutils {
     /** @type {ReturnType<typeof setTimeout>} */
     // oxlint-disable-next-line init-declarations
     let timeout
+    /** @type {((value: unknown) => void)[]} */
+    let waiting = [] // the calls replaced by a newer one must settle too, else they stay pending forever
     return async (/** @type {any} */ ...parameters) => {
       // oxlint-disable-next-line promise/avoid-new
-      await new Promise(resolve => {
+      await new Promise((resolve, reject) => {
         clearTimeout(timeout)
+        waiting.push(resolve)
         timeout = setTimeout(() => {
-          // oxlint-disable-next-line promise/prefer-await-to-callbacks
-          resolve(callback(...parameters))
+          const resolvers = waiting
+          waiting = []
+          try {
+            // oxlint-disable-next-line promise/prefer-await-to-callbacks
+            const result = callback(...parameters)
+            for (const done of resolvers) done(result)
+          } catch (error) {
+            // oxlint-disable-next-line prefer-promise-reject-errors
+            reject(error)
+            for (const done of resolvers) done(undefined)
+          }
         }, waitFor)
       })
     }
@@ -270,17 +910,6 @@ class Shuutils {
     if (items.length > 0 && this.willDebug) this.log('found', items.length, `elements matching "${selector}"`)
     else if (items.length <= 0 && !canFail) this.warn(`found no elements for selector "${selector}"`)
     return items
-  }
-  /**
-   * Find the first element in the DOM
-   * @param {string} selector the css selector to find
-   * @param {HTMLElement|Document} scope the context to search in
-   * @param {boolean} canFail if true, will not log a warning if not found
-   * @returns {HTMLElement|undefined} the element found or undefined
-   * @example utils.findFirst('div') // returns the first div found
-   */
-  findFirst(selector, scope = document, canFail = false) {
-    return this.findAll(selector, scope, canFail)[0]
   }
   /**
    * Find the first element in the DOM
@@ -430,14 +1059,14 @@ class Shuutils {
     console.log(...stuff)
   }
   /**
-   * Wait for location.href to change and call a callback
+   * Call a function each time the url of the page changes, handy for the single page applications
    * @param {Function} callback the callback to call when location.href changes
    * @param {string} last the last location.href, don't use it
    * @param {number} wait the time to wait between each try
    * @returns {Promise<void>} nothing
-   * @example utils.onPageChange((url) => { console.log('new url :', url) })
+   * @example utils.onUrlChange((url) => { console.log('new url :', url) })
    */
-  async onPageChange(
+  async onUrlChange(
     callback = () => {
       this.log('empty callback')
     },
@@ -448,7 +1077,7 @@ class Shuutils {
     const current = document.location.href
     // oxlint-disable-next-line promise/prefer-await-to-callbacks
     if (current !== last) callback(current)
-    void this.onPageChange(callback, current, wait)
+    void this.onUrlChange(callback, current, wait)
   }
   /**
    * Watch the page for added elements, ignoring the toasts added by this lib
@@ -459,8 +1088,8 @@ class Shuutils {
   // oxlint-disable-next-line promise/prefer-await-to-callbacks
   onPageMutation(callback) {
     const observer = new MutationObserver(mutations => {
-      const element = mutations[0]?.addedNodes[0]
-      if (!(element instanceof HTMLElement) || element.className.includes('shu-toast')) return
+      const element = mutations.flatMap(mutation => [...mutation.addedNodes]).find(node => node instanceof HTMLElement && !node.className.includes('shu-toast') && node.dataset.shuAutomation === undefined)
+      if (!(element instanceof HTMLElement)) return
       // oxlint-disable-next-line promise/prefer-await-to-callbacks
       callback(element)
     })
@@ -558,18 +1187,26 @@ class Shuutils {
     return Math.round(number * 10 ** nbDecimals) / 10 ** nbDecimals
   }
   /**
-   * Run steps one after the other and stop at the first error
-   * @param {(() => MessageResult|Promise<MessageResult>)[]} steps the steps to run
-   * @returns {Promise<MessageResult>} the first error encountered or an empty success
+   * Run steps one after the other : each step receives the value of the previous one, the run stops at the first error
+   * It also stops, with the stop message, as soon as the user asked to stop the running automation
+   * @param {((value: any) => StepResult | Promise<StepResult>)[]} steps the steps to run
+   * @returns {Promise<StepResult>} the first error encountered or the result of the last step
    * @example const result = await utils.runSteps([() => setName('bob'), () => setAge(42)])
+   * @example const result = await utils.runSteps([() => utils.readClipboardSafe(), text => parse(text)])
    */
   async runSteps(steps) {
+    /** @type {StepResult} */
+    let result = Result.ok('')
+    let value = ''
     for (const step of steps) {
+      if (this.#automation.isStopped) return Result.error(this.automationStopMessage)
       // oxlint-disable-next-line no-await-in-loop
-      const { error } = Result.unwrap(await step())
-      if (error !== undefined) return Result.error(error)
+      result = await step(value)
+      if (!result.ok) return result
+      value = result.value
     }
-    return Result.ok('')
+    if (this.#automation.isStopped) return Result.error(this.automationStopMessage)
+    return result
   }
   /**
    * Display an error both in the console and as a toast
