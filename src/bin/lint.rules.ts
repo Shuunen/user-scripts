@@ -1,4 +1,5 @@
 // cSpell:disable
+import fs from 'node:fs'
 import path from 'node:path'
 
 export type Rule = {
@@ -32,6 +33,17 @@ const regexMainFunctionDef = /function (?<name>[A-Z][A-Za-z0-9_]*)\(/
 const regexModuleExports = /module\.exports = \{(?<content>[^}]*)\}/s
 const regexSelfRequire = /@require\s+https:\/\/cdn\.jsdelivr\.net\/gh\/Shuunen\/user-scripts(?<ref>@[^/\s]+)?\//g
 const selfRequireRef = '@master'
+const regexUtilsVersion = /^\s*version = '(?<version>[^']+)'/m
+const packageJsonPath = path.resolve(import.meta.dirname, '../../package.json')
+
+function getPackageVersion(): string {
+  const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')) as { version?: string }
+  return packageJson.version ?? ''
+}
+
+function getUtilsVersion(content: string): string {
+  return regexUtilsVersion.exec(content)?.groups?.version ?? ''
+}
 
 function findFunctionStart(content: string, mainName: string): number {
   return content.indexOf(`function ${mainName}(`)
@@ -229,5 +241,14 @@ export const codeRules: Rule[] = [
       return `camelCase functions outside main PascalCase function must be exported via module.exports. Missing functions: ${missingFunctions.join(', ')}`
     },
     name: 'outside function export',
+  },
+]
+
+/** The rules for the shared utils.js, which is not a user script but is used by all of them */
+export const utilsRules: Rule[] = [
+  {
+    check: (content: string) => getUtilsVersion(content) === getPackageVersion(),
+    error: (content: string) => `Shuutils.version "${getUtilsVersion(content)}" must have the same value as the version of package.json "${getPackageVersion()}"`,
+    name: 'Shuutils.version',
   },
 ]
