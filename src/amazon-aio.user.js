@@ -291,9 +291,7 @@ function AmazonAio() {
     clearClassnames()
     injectScore()
   }
-  const startDebounced = utils.debounce(start, 500)
-  utils.onPageChange(startDebounced)
-  globalThis.addEventListener('scroll', () => startDebounced())
+  utils.onPageChange(start, { events: ['scroll', 'url'] })
 }
 
 if (globalThis.window) AmazonAio()

@@ -81,9 +81,8 @@ function Autofill() {
     fillLogin()
     fillPhone()
   }
-  const initDebounced = utils.debounce(init, 1000)
   if (document.location.hostname === 'localhost') return
-  utils.onPageChange(() => initDebounced())
+  utils.onPageChange(init, { events: ['url'], wait: 1000 })
 }
 
 if (globalThis.window) Autofill()

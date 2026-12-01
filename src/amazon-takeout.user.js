@@ -48,9 +48,7 @@ function AmazonTakeout() {
     }
     startTakeout()
   }
-  const initDebounced = utils.debounce(init, 500)
-  initDebounced()
-  utils.onPageChange(initDebounced)
+  utils.onPageChange(init, { events: ['url'] })
 }
 
 if (globalThis.window) AmazonTakeout()

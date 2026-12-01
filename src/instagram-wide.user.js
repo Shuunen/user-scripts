@@ -103,9 +103,7 @@ function InstagramWide() {
     showVideoControls()
   }
   const startDebounceTime = 300
-  const startDebounced = utils.debounce((/** @type {string | undefined} */ reason) => start(reason), startDebounceTime)
-  globalThis.addEventListener('scroll', () => startDebounced('scroll'))
-  utils.onPageChange(() => startDebounced('page-change'))
+  utils.onPageChange(start, { events: ['scroll', 'url'], wait: startDebounceTime })
 }
 
 if (globalThis.window) InstagramWide()

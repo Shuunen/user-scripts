@@ -95,9 +95,7 @@ function LidlTakeout() {
     startTakeout()
   }
   const initDebouncedTime = 500
-  const initDebounced = utils.debounce(init, initDebouncedTime)
-  initDebounced()
-  utils.onPageChange(initDebounced)
+  utils.onPageChange(init, { events: ['url'], wait: initDebouncedTime })
 }
 
 if (globalThis.window) LidlTakeout()

@@ -104,8 +104,7 @@ function GitlabMr() {
     void enhanceLinks()
     hideStuff()
   }
-  const startDebounced = utils.debounce(start, debounceTime)
-  utils.onPageChange(startDebounced)
+  utils.onPageChange(start, { events: ['url'], wait: debounceTime })
 }
 
 if (globalThis.window) GitlabMr()

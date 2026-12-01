@@ -508,10 +508,7 @@ function LbcNotes() {
     }
   `)
   const startDebounceTime = 300
-  const startDebounced = utils.debounce(start, startDebounceTime)
-  globalThis.addEventListener('scroll', () => startDebounced('scroll-event'))
-  globalThis.addEventListener('load', () => startDebounced('load-event'))
-  utils.onPageChange(() => startDebounced('page-change-event'))
+  utils.onPageChange(start, { events: ['scroll', 'url'], wait: startDebounceTime })
 }
 
 if (globalThis.window) LbcNotes()

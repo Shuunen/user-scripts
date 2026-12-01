@@ -663,7 +663,7 @@ function QbitAio() {
   }
   utils.injectStyles(styles)
   watchTrackersRightClicks()
-  const startDebounced = utils.debounce((/** @type {string} */ reason) => start(reason), startDebounceTime)
+  const startDebounced = utils.onPageChange(start, { events: ['scroll', 'url'], wait: startDebounceTime })
   /**
    * Watch the torrent table, qbittorrent re-renders the ui on each sync so we need to re-process the page
    */
@@ -698,14 +698,7 @@ function QbitAio() {
     }, columnsPollTimeout)
   }
   addColumnsASAP()
-  globalThis.addEventListener('scroll', () => startDebounced('scroll'))
-  utils.onPageChange(() => startDebounced('page-change'))
-  document.addEventListener('DOMContentLoaded', () => {
-    watchTable()
-    startDebounced('dom-loaded')
-  })
   watchTable()
-  startDebounced('initial-dom-ready')
 }
 
 if (globalThis.window) QbitAio()

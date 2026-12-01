@@ -64,7 +64,7 @@ function MbImportFromAmazonMusic() {
     }
     mbImport()
   }
-  utils.onPageChange(init)
+  utils.onPageChange(init, { events: ['url'] })
 }
 
 if (globalThis.window) MbImportFromAmazonMusic()

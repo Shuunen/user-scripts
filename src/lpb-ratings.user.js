@@ -509,9 +509,7 @@ function LpbRatings() {
     injectRatings()
   }
 
-  const injectRatingsDebounced = utils.debounce(injectRatings, 500)
-  utils.onPageChange(init)
-  globalThis.addEventListener('DOMNodeInserted', () => injectRatingsDebounced())
+  utils.onPageChange(init, { events: ['mutation', 'url'] })
 }
 
 if (globalThis.window) LpbRatings()

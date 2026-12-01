@@ -63,7 +63,7 @@ function MbImportFromSpotify() {
     }
     mbImport()
   }
-  utils.onPageChange(init)
+  utils.onPageChange(init, { events: ['url'] })
 }
 
 if (globalThis.window) MbImportFromSpotify()

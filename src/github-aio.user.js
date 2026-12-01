@@ -218,11 +218,7 @@ function GithubAio() {
     await augmentUserRepos()
   }
   const startDebounceTime = 300
-  const startDebounced = utils.debounce((/** @type {string} */ reason) => start(reason), startDebounceTime)
-  globalThis.addEventListener('scroll', () => startDebounced('scroll'))
-  utils.onPageChange(() => startDebounced('page-change'))
-  document.addEventListener('DOMContentLoaded', () => start('initial-dom-loaded'))
-  void start('initial-dom-ready')
+  utils.onPageChange(start, { events: ['scroll', 'url'], wait: startDebounceTime })
 }
 
 if (globalThis.window) GithubAio()
