@@ -8,16 +8,17 @@
 // @icon         https://www.google.com/s2/favicons?sz=64&domain=tiime.fr
 // @namespace    https://github.com/Shuunen
 // @require      https://cdn.jsdelivr.net/gh/Shuunen/user-scripts@master/src/utils.js
-// @version      1.4.0
+// @version      1.7.0
 // ==/UserScript==
-
-/* v8 ignore file */
 
 // cSpell:disable
 
 /**
  * @typedef {import('./tiime-auto-expenses.types').Expense} Expense
  * @typedef {import('./utils.js').MessageResult} Result
+ * @typedef {InstanceType<typeof Shuutils>} Utils
+ * @typedef {{ month: number, year: number }} Month
+ * @typedef {{ disabled: boolean, kind: 'error' | 'primary', text: string, title: string }} ButtonStatus
  */
 
 const id = 'tim-aex'
@@ -28,122 +29,239 @@ const delays = {
   small: 100,
 }
 
-const doOnlyOneExpense = false
+const expensesExpectedCount = 5
 
-/**
- * Create a button element
- * @param {string} label the button label
- * @returns {HTMLButtonElement} the button element
- */
-function createButton(label = '') {
-  const button = document.createElement('button')
-  button.id = id
-  button.textContent = label
-  button.type = 'button'
-  button.setAttribute('tiime-button', '')
-  return button
+/** Le bouton du script : l'attribut `tiime-button` lui donne la base du style des boutons de Tiime, l'apparence vient des utilitaires */
+const buttonOptions = { attributes: { 'tiime-button': '' }, id }
+
+/** Tous les messages affichés à l'utilisateur, en français */
+const messages = {
+  buttonDisabled: 'Le bouton "Enregistrer" est désactivé, la dépense est incomplète',
+  buttonParentNotFound: 'Emplacement du bouton introuvable sur la page',
+  countMismatch: (/** @type {number} */ found, /** @type {number} */ expected, /** @type {Utils} */ utils) => `${found} dépense${utils.plural(found)} copiée${utils.plural(found)} sur ${expected} attendue${utils.plural(expected)}`,
+  expensesAdded: (/** @type {number} */ count, /** @type {string} */ title, /** @type {Utils} */ utils) => `${count} dépense${utils.plural(count)} ajoutée${utils.plural(count)} à la ${title.toLowerCase()} 😎`,
+  headersMismatch: (/** @type {string} */ expected, /** @type {string} */ found) => `En-têtes incorrects : attendu "${expected}" mais reçu "${found}"`,
+  invalidAmount: (/** @type {string} */ label) => `Montant TTC invalide pour "${label}"`,
+  invalidComment: 'Commentaire de dépense invalide',
+  invalidLabel: 'Libellé de dépense invalide',
+  invalidTva: (/** @type {string} */ label) => `Montant TVA invalide pour "${label}"`,
+  labelNotFound: (/** @type {string} */ label) => `Label "${label}" introuvable, il doit exister dans Tiime avec exactement ce nom`,
+  listNotFound: 'Liste des notes de frais introuvable',
 }
 
+/**
+ * Get the label of the "add expenses" button
+ * @param {number} count the number of expenses that will be added
+ * @param {Utils} utils the utils instance
+ * @returns {string} the label, like "Ajouter les 5 dépenses"
+ */
+function getAddLabel(count, utils) {
+  return `Ajouter ${count > 1 ? `les ${count}` : 'la'} dépense${utils.plural(count)}`
+}
+
+/**
+ * Parse the expenses from the spreadsheet cells found in the clipboard
+ * @param {string} text the clipboard content
+ * @param {Utils} utils the utils instance
+ * @returns {{ ok: true, value: Expense[] } | { ok: false, error: string }} the expenses found
+ */
+function parseExpenses(text, utils) {
+  const { Result } = utils
+  const { error: tableError, value: rows } = Result.unwrap(utils.parseClipboardTable(text))
+  if (tableError !== undefined) return Result.error(tableError)
+  const [headers, ...expensesLines] = rows
+  const headerHash = headers.slice(0, 4).join('').trim() // les colonnes en plus (ex: "Mis à jour") sont ignorées
+  const headerHashExpected = 'FraisCommentaireMontant TTCMontant TVA'
+  if (headerHash !== headerHashExpected) return Result.error(messages.headersMismatch(headerHashExpected, headerHash))
+  const expenses = expensesLines.map(([label = '', comment = '', amount = '', tva = '']) => ({ amount: utils.parsePrice(amount).amount, comment, label, tva: utils.parsePrice(tva).amount }))
+  if (expenses.length !== expensesExpectedCount) return Result.error(messages.countMismatch(expenses.length, expensesExpectedCount, utils))
+  return Result.ok(expenses)
+}
+
+/**
+ * Validate the expenses array
+ * @param {Expense[]} expenses the expenses to validate
+ * @param {Utils} utils the utils instance
+ * @returns {Result} the result
+ */
+function validateExpenses(expenses, utils) {
+  const { Result } = utils
+  for (const { label, comment, amount, tva } of expenses) {
+    if (typeof label !== 'string' || label.trim() === '') return Result.error(messages.invalidLabel)
+    if (typeof comment !== 'string') return Result.error(messages.invalidComment)
+    if (typeof amount !== 'number' || Number.isNaN(amount)) return Result.error(messages.invalidAmount(label))
+    if (typeof tva !== 'number' || Number.isNaN(tva)) return Result.error(messages.invalidTva(label))
+  }
+  return Result.ok('')
+}
+
+/**
+ * Get the expenses from the clipboard content, parsed and validated
+ * @param {string} text the clipboard content
+ * @param {Utils} utils the utils instance
+ * @returns {{ ok: true, value: Expense[] } | { ok: false, error: string }} the valid expenses or the reason why they are not
+ */
+function getValidExpenses(text, utils) {
+  const parsed = parseExpenses(text, utils)
+  if (!parsed.ok) return parsed
+  const validation = validateExpenses(parsed.value, utils)
+  return validation.ok ? parsed : validation
+}
+
+/**
+ * Find the month of the next expense report to create
+ * A month is due once its last day is reached, so the first due month without report comes first, this catches a forgotten month of the current year
+ * When nothing is forgotten, it is the month after the latest existing report : after november comes december, and after december comes january of the next year
+ * @param {string[]} titles the titles of the existing expense reports, like "Note de frais 10/2026"
+ * @param {Date} now the current date
+ * @returns {Month} the month to create
+ */
+function getMissingMonth(titles, now = new Date()) {
+  /** @type {Map<string, Month>} */
+  const done = new Map()
+  for (const title of titles) {
+    const parsed = parseNdfTitle(title)
+    if (parsed) done.set(`${parsed.year}-${parsed.month}`, parsed)
+  }
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const candidates = Array.from({ length: 12 }, (_item, index) => ({ month: index + 1, year: now.getFullYear() }))
+  candidates.unshift({ month: 11, year: now.getFullYear() - 1 }, { month: 12, year: now.getFullYear() - 1 }) // la fin de l'année précédente reste dans la limite de remontée
+  const currentIndex = now.getFullYear() * 12 + now.getMonth() + 1
+  const maxLookBack = 2 // un mois sauté volontairement ne doit pas être proposé indéfiniment
+  const forgotten = candidates.find(({ month, year }) => new Date(year, month, 0) <= today && !done.has(`${year}-${month}`) && currentIndex - (year * 12 + month) <= maxLookBack)
+  if (forgotten) return forgotten
+  const [latest] = [...done.values()].toSorted((first, second) => second.year * 12 + second.month - (first.year * 12 + first.month))
+  /* v8 ignore next */
+  if (latest === undefined) return { month: now.getMonth() + 1, year: now.getFullYear() } // aucune note de frais, rien d'oublié : le mois courant
+  return latest.month === 12 ? { month: 1, year: latest.year + 1 } : { month: latest.month + 1, year: latest.year }
+}
+
+/**
+ * Check if a url is the expense reports list page, the only page where the button is useful
+ * @param {string} url the url to check
+ * @returns {boolean} true if it is the expense reports page
+ * @example isExpenseReportsPage('https://apps.tiime.fr/companies/154239/expense/expenses-reports?page=1') // true
+ * @example isExpenseReportsPage('https://apps.tiime.fr/companies/154239/expense/expense-invoice') // false
+ */
+function isExpenseReportsPage(url) {
+  return /\/expense\/expenses-reports\/?$/u.test(new URL(url).pathname)
+}
+
+/**
+ * Get the title and the comment of an expense report, odd years use a dash separator so the years are easy to tell apart in the list
+ * @param {Month} month the month, like { month: 11, year: 2026 }
+ * @returns {{ comment: string, title: string }} the labels, like "Note de frais 11/2026" and "ndf 11/2026", or "Note de frais - 01-2027" and "ndf 01-2027"
+ */
+function getNdfLabels({ month, year }) {
+  const paddedMonth = String(month).padStart(2, '0')
+  return year % 2 === 0 ? { comment: `ndf ${paddedMonth}/${year}`, title: `Note de frais ${paddedMonth}/${year}` } : { comment: `ndf ${paddedMonth}-${year}`, title: `Note de frais - ${paddedMonth}-${year}` }
+}
+
+/**
+ * Find the month of an expense report from its title, the opposite of getNdfLabels
+ * @param {string} title the title, like "Note de frais 11/2026" or "Note de frais - 01-2027"
+ * @returns {Month | undefined} the month, undefined if the title is not the one of an expense report
+ */
+function parseNdfTitle(title) {
+  const { month, year } = /^Note de frais(?: -)? (?<month>\d{1,2})[/-](?<year>\d{4})$/u.exec(title.trim())?.groups ?? {}
+  return month && year && Number(month) >= 1 && Number(month) <= 12 ? { month: Number(month), year: Number(year) } : undefined
+}
+
+/**
+ * The status of the button when something prevents to add the expenses
+ * @param {string} message the reason, shown on the button and in its tooltip
+ * @returns {ButtonStatus} what the button should look like
+ */
+function getErrorStatus(message) {
+  return { disabled: true, kind: 'error', text: `⚠️ ${message}`, title: message }
+}
+
+/**
+ * Compute the status of the "add expenses" button from the clipboard content and the existing expense reports
+ * @param {Result} clipboard the clipboard text, or the reason why it can not be read
+ * @param {Utils} utils the utils instance
+ * @param {Month} month the month of the expense report to create
+ * @returns {ButtonStatus} what the button should look like
+ */
+function getButtonStatus(clipboard, utils, month) {
+  const { error: clipboardError, value: text } = utils.Result.unwrap(clipboard)
+  if (clipboardError !== undefined) return getErrorStatus(clipboardError)
+  const { error } = utils.Result.unwrap(getValidExpenses(text, utils))
+  if (error !== undefined) return getErrorStatus(error)
+  return {
+    disabled: false,
+    kind: 'primary',
+    text: `${getAddLabel(expensesExpectedCount, utils)} de ${utils.monthNames[month.month - 1]}`,
+    title: `Créer ${getNdfLabels(month).title} datée du ${utils.formatDate(utils.getLastDay(month))}`,
+  }
+}
+
+/* v8 ignore start : la partie ci-dessous pilote le DOM réel de Tiime, elle ne peut pas être testée unitairement */
 function TiimeAutoExpenses() {
   const utils = new Shuutils(id)
   const { Result } = utils
-  const elements = {
-    createNdfBtn: createButton(''),
-    newExpenseBtn: createButton(''),
-  }
   // oxlint-disable-next-line sort-keys
   const selectors = {
-    /** "Ajouter une dépense" dans la popup après avoir cliqué sur "Creer une note de frais" */
-    chooseExpenseBtn: 'span + .tiime-background-secondary-surface',
+    /** "Créer une note de frais" dans l'écran de choix du type de note de frais, juste après avoir cliqué sur "Créer une note de frais" */
+    chooseExpenseBtn: 'app-expense-report-type section > div.tds-background-secondary-surface',
     /** "Creer une note de frais" le bouton sur la page de demarrage */
     createNdfBtn: 'app-boxed-action-bar button[tds-button].tds-button-color-primary',
     /** Ajouter un label */
     formAddLabelBtn: 'app-advanced-expense-side-panel button[data-cy="label__btn-add"]',
     /** Montant TTC */
-    formInputAmount: 'app-advanced-expense-side-panel [formcontrolname="amount"]',
-    /** Montant TVA */
-    formInputTva: 'app-advanced-expense-side-panel [formcontrolname="vatAmount"]',
+    formInputAmount: 'app-advanced-expense-side-panel #amount',
     /** Commentaire de la dépense */
-    formInputComment: 'app-advanced-expense-side-panel [formcontrolname="comment"]',
-    /** Date de la dépense */
-    formInputDate: 'app-advanced-expense-side-panel [formcontrolname="date"]',
+    formInputComment: 'app-advanced-expense-side-panel textarea[placeholder="Ajouter un commentaire"]',
     /** Nom de la dépense */
-    formInputName: 'app-advanced-expense-side-panel [formcontrolname="expenseName"]',
+    formInputName: 'app-advanced-expense-side-panel #expenseName',
     /** Montant de la TVA */
-    formInputVatAmount: 'app-advanced-expense-side-panel [formcontrolname="vatAmount"]',
+    formInputTva: 'app-advanced-expense-side-panel #vatAmount',
+    /** Bouton qui ouvre le calendrier de la date de la dépense */
+    formOpenDateBtn: 'app-advanced-expense-side-panel tds-form-field.tds-form-field-date [role="button"]',
+    /** Les boutons du panneau de dépense, "Annuler" et "Enregistrer" */
+    formButtons: 'app-advanced-expense-side-panel button[tds-button]',
     /** (+) Nouvelle dépense */
-    newExpenseBtn: 'app-expense-report-advanced-expenses button[tiime-button][neutral]',
-    /** Suivant */
-    nextButton: 'app-fixed-footer-bar > button + button[tiime-button][accent]',
-    /** "Enregistrer", permet d'enregistrer la dépense */
-    saveButton: 'app-fixed-footer-bar > button + button[tiime-button][accent].mr-auto',
-    tableRow: 'tbody > tr',
-    tableRowAmountInput: '[placeholder="Montant"]',
-    tableRowDate: '.mat-datepicker-input',
-    tableRowDateLastDay: 'tbody.mat-calendar-body > tr:last-of-type > td:last-of-type > button',
-    tableRowDatePrevMonth: '.mat-calendar-previous-button',
-    tableRowHasCommentIcon: 'mat-icon.icon-tag-and-comment',
-    tableRowLabel: '[data-cy="label__btn-add"]',
-    tableRowLabelFirstChip: '[data-cy="label__search-result-0"]',
-    tableRowLabelInput: '[data-cy="label__input-search"]',
-    tableRowMenu: 'button.mat-mdc-menu-trigger',
-    tableRowMenuComment: '.mat-mdc-menu-item:nth-child(2)',
-    textareaComment: 'textarea[placeholder="Ajouter un commentaire"]',
-    textareaCommentValidate: '.mat-mdc-dialog-actions button[tiime-button][accent]',
-    /** Title of the expense report */
-    titleNdf: "app-document-editor-container form [formcontrolname='name']",
+    newExpenseBtn: 'app-expense-report-advanced-expenses button[prefix="icon-add-filled"]',
+    /** Le nom des notes de frais existantes dans la liste */
+    listTitles: 'tds-body-row .document-text__up .name',
+    /** Le résultat de la recherche d'un label */
+    labelOption: 'tds-option[role="option"]',
+    labelSearchInput: 'tds-select-option-search input',
+    /** Bouton qui ouvre le calendrier de la date de création de la note de frais */
+    ndfOpenDateBtn: 'tds-form-field.tds-form-field-date[label="Date de création de la note de frais"] button[aria-label="Ouvrir le calendrier"]',
+    /** Le commentaire de la note de frais, dans la colonne de droite et pas dans le panneau d'une dépense */
+    ndfComment: 'textarea[placeholder="Ajouter un commentaire"]:not(app-advanced-expense-side-panel *)',
+    /** Le titre de la note de frais, un bouton qui devient un champ au clic */
+    ndfTitleBtn: 'app-contextual-field button[data-cy="contextual-field"]',
+    ndfTitleInput: 'app-contextual-field input[aria-label="Titre de la note de frais"]',
+    /** Le nom de la dépense dans le tableau des dépenses de la note de frais */
+    tableExpenseName: 'app-expense-report-advanced-expenses tbody tr td:nth-child(3)',
+  }
+  /** Le calendrier ouvert : les jours, le titre du mois affiché, et les boutons mois suivant et précédent */
+  const calendar = {
+    days: 'tds-datepicker .tds-datepicker-body button',
+    head: 'tds-datepicker .tds-datepicker-head button',
+    next: 'tds-datepicker button[aria-label="Mois suivant"]',
+    previous: 'tds-datepicker button[aria-label="Mois précédent"]',
   }
   /**
-   * Set the date of the expense
+   * Pick a date with the calendar of Tiime
+   * @param {string} openSelector the selector of the button that opens the calendar
+   * @param {{ day: number, month: number, year: number }} date the date to pick
    * @returns {Promise<Result>} the result
    */
-  async function setDate() {
-    utils.log('setting date to last day of previous month')
-    const { error, value: input } = Result.unwrap(await utils.getElement(selectors.formInputDate, HTMLInputElement, false))
-    if (error !== undefined) return Result.error(error)
-    if (input.value !== '') {
-      utils.log('date already set to', input.value)
-      return Result.ok('')
-    }
-    return Result.error('setting date is not implemented yet, please set it manually')
+  function pickDate(openSelector, date) {
+    return utils.pickDate({ calendar, date, openSelector })
   }
   /**
-   * Set the name of the expense
-   * @param {Expense["label"]} name the name to set, like "Abonnement Internet"
+   * Click the option of the label search that has exactly the wanted name, "Abonnement" would also match "Abonnement téléphone"
+   * @param {Expense["label"]} label the label to choose
    * @returns {Promise<Result>} the result
    */
-  async function setName(name) {
-    utils.log(`setting name "${name}"`)
-    const { error, value: input } = Result.unwrap(await utils.getElement(selectors.formInputName, HTMLInputElement))
-    if (error !== undefined) return Result.error(error)
-    await utils.fillLikeHuman(input, name)
-    utils.log('name set to', input.value)
-    return Result.ok('')
-  }
-  /**
-   * Set the amount TTC
-   * @param {Expense["amount"]} amount the amount to set, like 22.47
-   * @returns {Promise<Result>} the result
-   */
-  async function setTtcAmount(amount) {
-    utils.log(`setting amount "${amount}"`)
-    const { error, value: input } = Result.unwrap(await utils.getElement(selectors.formInputAmount, HTMLInputElement, false))
-    if (error !== undefined) return Result.error(error)
-    await utils.fillInput(input, amount)
-    utils.log('amount set to', input.value)
-    return Result.ok('')
-  }
-  /**
-   * Set the TVA amount
-   * @param {Expense["tva"]} tva the TVA amount to set, like 0 or 4.5
-   * @returns {Promise<Result>} the result
-   */
-  async function setTvaAmount(tva) {
-    utils.log(`setting tva "${tva}"`)
-    const { error, value: input } = Result.unwrap(await utils.getElement(selectors.formInputTva, HTMLInputElement, false))
-    if (error !== undefined) return Result.error(error)
-    await utils.fillInput(input, tva)
-    utils.log('tva set to', input.value)
+  async function chooseLabelOption(label) {
+    const option = utils.findByText(selectors.labelOption, label)
+    if (option === undefined) return Result.error(messages.labelNotFound(label))
+    await utils.clickLikeHuman(option)
     return Result.ok('')
   }
   /**
@@ -151,33 +269,13 @@ function TiimeAutoExpenses() {
    * @param {Expense["label"]} label the label to set
    * @returns {Promise<Result>} the result
    */
-  async function setLabel(label) {
-    utils.log(`setting label "${label}"`)
-    const { error: buttonError, value: addLabelBtn } = Result.unwrap(await utils.getElement(selectors.formAddLabelBtn, HTMLElement))
-    if (buttonError !== undefined) return Result.error(buttonError)
-    addLabelBtn.click()
-    const { error: inputError, value: input } = Result.unwrap(await utils.getElement(selectors.tableRowLabelInput, HTMLInputElement))
-    if (inputError !== undefined) return Result.error(inputError)
-    await utils.fillLikeHuman(input, label)
-    await utils.sleep(delays.small)
-    const { error: chipError, value: firstChip } = Result.unwrap(await utils.getElement(selectors.tableRowLabelFirstChip, HTMLElement))
-    if (chipError !== undefined) return Result.error(chipError)
-    firstChip.click()
-    utils.log('label set to', label)
-    return Result.ok('')
-  }
-  /**
-   * Set the comment for an expense
-   * @param {Expense["comment"]} comment the comment to set
-   * @returns {Promise<Result>} the result
-   */
-  async function setComment(comment) {
-    utils.log(`setting comment "${comment}"`)
-    const { error, value: textarea } = Result.unwrap(await utils.getElement(selectors.formInputComment, HTMLTextAreaElement, false))
-    if (error !== undefined) return Result.error(error)
-    await utils.fillInput(textarea, comment) // fillLikeHuman fails here : nothing appears
-    utils.log('comment set to', textarea.value)
-    return Result.ok('')
+  function setLabel(label) {
+    return utils.runSteps([
+      () => utils.clickElement(selectors.formAddLabelBtn),
+      () => utils.fillField({ isTypedLikeHuman: true, selector: selectors.labelSearchInput, type: HTMLInputElement, value: label }),
+      () => utils.pause(delays.large * 2),
+      () => chooseLabelOption(label),
+    ])
   }
   /**
    * Check if an expense is already filled
@@ -185,120 +283,88 @@ function TiimeAutoExpenses() {
    * @returns {boolean} true if the expense is already filled
    */
   function isExpenseFilled(label) {
-    return utils.findAll('app-expense-report-advanced-expenses tbody tr td:nth-child(2)').some(labelCell => {
-      const thisLabel = labelCell.textContent?.trim() ?? ''
-      utils.log(`checking existing expense label "${thisLabel}" against "${label}"`)
-      return thisLabel === label
-    })
+    return utils.findByText(selectors.tableExpenseName, label) !== undefined
   }
   /**
    * Create the expense report
    * @returns {Promise<Result>} the result
    */
-  async function createNdf() {
-    elements.createNdfBtn.click()
-    const { error: optionError, value: addExpenseOptionBtn } = Result.unwrap(await utils.getElement(selectors.chooseExpenseBtn, HTMLElement))
-    if (optionError !== undefined) return Result.error(optionError)
-    addExpenseOptionBtn.click()
-    const { error: nextError, value: nextButton } = Result.unwrap(await utils.getElement(selectors.nextButton, HTMLElement))
-    if (nextError !== undefined) return Result.error(nextError)
-    nextButton.click()
-    const { error: newError, value: newExpenseBtn } = Result.unwrap(await utils.getElement(selectors.newExpenseBtn, HTMLButtonElement))
-    if (newError !== undefined) return Result.error(newError)
-    elements.newExpenseBtn = newExpenseBtn
-    utils.log('newExpenseBtn found and stored', elements.newExpenseBtn)
-    utils.log('ndf created')
-    return Result.ok('')
+  function createNdf() {
+    return utils.runSteps([() => utils.clickElement(selectors.createNdfBtn), () => utils.clickElement(selectors.chooseExpenseBtn), () => utils.checkSelectors(selectors, ['newExpenseBtn', 'ndfTitleBtn', 'ndfComment', 'ndfOpenDateBtn'])])
   }
   /**
    * Save the current expense
    * @returns {Promise<Result>} the result
    */
-  async function saveExpense() {
-    utils.log('saving expense')
-    const { error, value: saveButton } = Result.unwrap(await utils.getElement(selectors.saveButton, HTMLButtonElement))
-    if (error !== undefined) return Result.error(error)
-    if (saveButton.disabled) return Result.error('saveButton is disabled, cannot save expense')
-    saveButton.click()
-    await utils.sleep(delays.large)
-    utils.log('expense saved')
-    return Result.ok('')
+  function saveExpense() {
+    return utils.runSteps([
+      () => utils.getElementByText(selectors.formButtons, 'Enregistrer', HTMLButtonElement),
+      async (/** @type {HTMLButtonElement} */ saveButton) => {
+        if (saveButton.disabled) return Result.error(messages.buttonDisabled)
+        await utils.clickLikeHuman(saveButton)
+        return utils.pause(delays.large)
+      },
+    ])
   }
   /**
    * Add an expense to the page
    * @param {Expense} data the expense details
+   * @param {Month} month the month of the expense report, the expense is dated the last day of this month
    * @returns {Promise<Result>} the result
    */
-  async function addExpense({ label, comment, amount, tva }) {
+  async function addExpense({ label, comment, amount, tva }, month) {
     await utils.sleep(delays.large)
     if (isExpenseFilled(label)) {
       utils.log(`expense already filled : ${label}`)
       return Result.ok('')
     }
-    elements.newExpenseBtn.click()
-    utils.showResult(await setDate()) // date is not blocking, it can be set manually
-    return utils.runSteps([() => setName(label), () => setTtcAmount(amount), () => setTvaAmount(tva), () => setLabel(label), () => setComment(comment), saveExpense])
+    return utils.runSteps([
+      () => utils.clickElement(selectors.newExpenseBtn),
+      () => utils.checkSelectors(selectors, ['formInputName', 'formInputAmount', 'formInputTva', 'formInputComment', 'formAddLabelBtn', 'formOpenDateBtn']),
+      () => pickDate(selectors.formOpenDateBtn, utils.getLastDay(month)),
+      () => utils.fillField({ isTypedLikeHuman: true, selector: selectors.formInputName, type: HTMLInputElement, value: label }),
+      () => utils.fillField({ selector: selectors.formInputAmount, type: HTMLInputElement, value: amount }),
+      () => utils.fillField({ selector: selectors.formInputTva, type: HTMLInputElement, value: tva }),
+      () => setLabel(label),
+      () => utils.fillField({ selector: selectors.formInputComment, type: HTMLTextAreaElement, value: comment }),
+      saveExpense,
+    ])
   }
   /**
-   * Get expenses from the clipboard
-   * @returns {Promise<{ ok: true, value: Expense[] } | { ok: false, error: string }>} the expenses found
-   */
-  async function getExpenses() {
-    const lines = await utils.readClipboard()
-    if (lines.trim() === '') return Result.error('no data found in clipboard')
-    if (!lines.includes('\t')) return Result.error('tabs not found in data, does not seems like you copied spreadsheet cells')
-    const [headers, ...expensesLines] = lines.split('\n').map(line => line.split('\t'))
-    const headerHash = headers?.join('').trim() ?? ''
-    const headerHashExpected = 'FraisCommentaireMontant TTCMontant TVA'
-    if (headerHash !== headerHashExpected) return Result.error(`header not found or not matching, expected "${headerHashExpected}" but got "${headerHash}"`)
-    const expenses = expensesLines.map(([label = '', comment = '', amount = '', tva = '']) => ({ amount: utils.parsePrice(amount).amount, comment, label, tva: utils.parsePrice(tva).amount }))
-    if (expenses.length === 0) return Result.error('no expenses found to add')
-    if (doOnlyOneExpense) {
-      utils.log('doOnlyOneExpense is true, only first expense will be processed', expenses[0])
-      return Result.ok(expenses.slice(0, 1))
-    }
-    return Result.ok(expenses)
-  }
-  /**
-   * Set the title of the expense report
+   * Set the title, the comment and the creation date of the expense report
+   * @param {Month} month the month of the expense report
    * @returns {Promise<Result>} the result
    */
-  async function setNdfTitle() {
-    const { error, value: titleInput } = Result.unwrap(await utils.getElement(selectors.titleNdf, HTMLInputElement))
-    if (error !== undefined) return Result.error(error)
-    const now = new Date()
-    const title = `Note de frais ${now.getMonth() + 1}/${now.getFullYear()}`
-    await utils.fillInput(titleInput, title)
-    utils.log('expense report title set to', title)
-    return Result.ok('')
-  }
-  /**
-   * Validate the expenses array
-   * @param {Expense[]} expenses the expenses to validate
-   * @returns {Result} the result
-   */
-  function validateExpenses(expenses) {
-    for (const { label, comment, amount, tva } of expenses) {
-      if (typeof label !== 'string' || label.trim() === '') return Result.error('invalid expense label')
-      if (typeof comment !== 'string') return Result.error('invalid expense comment')
-      if (typeof amount !== 'number' || Number.isNaN(amount)) return Result.error('invalid expense amount')
-      if (typeof tva !== 'number' || Number.isNaN(tva)) return Result.error('invalid expense tva')
-    }
-    return Result.ok('')
+  function setNdfDetails(month) {
+    return utils.runSteps([
+      () => utils.clickElement(selectors.ndfTitleBtn, HTMLButtonElement),
+      () => utils.fillField({ selector: selectors.ndfTitleInput, type: HTMLInputElement, value: getNdfLabels(month).title }),
+      () => utils.fillField({ selector: selectors.ndfComment, type: HTMLTextAreaElement, value: getNdfLabels(month).comment }),
+      () => pickDate(selectors.ndfOpenDateBtn, utils.getLastDay(month)),
+    ])
   }
   /**
    * Add multiple expenses from the clipboard
+   * @param {Month} month the month of the expense report to create
    * @returns {Promise<Result>} the result
    */
-  async function addExpenses() {
-    const { error: clipboardError, value: expenses } = Result.unwrap(await getExpenses())
-    if (clipboardError !== undefined) return Result.error(clipboardError)
-    const { error: invalidError } = Result.unwrap(validateExpenses(expenses))
-    if (invalidError !== undefined) return Result.error(invalidError)
-    utils.log('adding expenses...', expenses)
-    const { error: addError } = Result.unwrap(await utils.runSteps([...expenses.map(expense => () => addExpense(expense)), setNdfTitle]))
-    if (addError !== undefined) return Result.error(addError)
-    return Result.ok(`${doOnlyOneExpense ? 'single expense' : 'expenses'} added 😎`)
+  function addExpenses(month) {
+    return utils.runSteps([
+      () => utils.readClipboardSafe(),
+      text => getValidExpenses(text, utils),
+      async (/** @type {Expense[]} */ expenses) => {
+        utils.log('adding expenses...', expenses)
+        const added = await utils.runSteps([...expenses.map(expense => () => addExpense(expense, month)), () => setNdfDetails(month)])
+        return added.ok ? Result.ok(messages.expensesAdded(expenses.length, getNdfLabels(month).title, utils)) : added
+      },
+    ])
+  }
+  /**
+   * Get the month of the expense report to create, from the expense reports listed on the page
+   * @returns {Month} the month to create
+   */
+  function getMonthToCreate() {
+    return getMissingMonth(utils.findAll(selectors.listTitles, document, true).map(item => item.textContent ?? ''))
   }
   /**
    * Initialize the script
@@ -307,39 +373,82 @@ function TiimeAutoExpenses() {
    */
   async function init(reason = 'unknown') {
     utils.log(`init reason :`, reason)
+    if (!isExpenseReportsPage(document.location.href)) {
+      const staleButton = utils.findOne(`#${id}`, document.body, true)
+      if (staleButton instanceof HTMLElement && staleButton.dataset.busy !== 'true') staleButton.remove() // le bouton ne sert que sur la page des notes de frais, sauf pendant une automatisation qui change de page
+      utils.log('not on the expense reports page, nothing to do')
+      return Result.ok('')
+    }
+    const isInjected = () => utils.findOne(`#${id}`, document.body, true) !== undefined
+    if (isInjected()) {
+      utils.log('button already injected')
+      return Result.ok('')
+    }
     const { error, value: createNdfBtn } = Result.unwrap(await utils.getElement(selectors.createNdfBtn, HTMLButtonElement))
     if (error !== undefined) {
       utils.log('no create ndf button found on this page')
       return Result.ok('')
     }
-    elements.createNdfBtn = createNdfBtn
-    if (utils.findOne(`#${id}`, document.body, true) !== undefined) {
-      utils.log('button already injected')
-      return Result.ok('')
+    await utils.getElement(selectors.listTitles, HTMLElement) // on attend la liste pour savoir quelle note de frais créer, une liste vide est valide (premier mois d'un nouveau compte)
+    if (isInjected()) return Result.ok('') // une autre initialisation a injecté le bouton pendant l'attente de la liste
+    if (createNdfBtn.parentElement === null) return Result.error(messages.buttonParentNotFound)
+    utils.styleButton(createNdfBtn, 'secondary') // le bouton d'origine devient secondaire, le nôtre est le bouton principal
+    const addAll = utils.createButton(buttonOptions)
+    /** @type {Result} */
+    let clipboard = Result.ok('')
+    /**
+     * Refresh the button status according to the clipboard content and the existing expense reports
+     * @returns {void}
+     */
+    function refreshStatus() {
+      if (addAll.dataset.busy === 'true') return
+      const status = getButtonStatus(clipboard, utils, getMonthToCreate())
+      utils.updateButton(addAll, status)
     }
-    if (createNdfBtn.parentElement === null) return Result.error('button parent element not found')
-    const addAll = createButton('Ajouter les dépenses courantes 😎')
-    addAll.addEventListener('click', async () => {
-      const { error: createError } = Result.unwrap(await createNdf())
-      if (createError !== undefined) {
-        utils.showError(createError)
-        return
-      }
-      utils.showResult(await addExpenses())
-    })
     createNdfBtn.parentElement.append(addAll)
-    return Result.ok('button injected')
+    utils.animateSpawn(addAll)
+    const { check } = utils.watchClipboard(result => {
+      clipboard = result
+      refreshStatus()
+    }, addAll) // la surveillance s'arrête toute seule quand le bouton quitte la page
+    addAll.addEventListener('click', async () => {
+      if (addAll.dataset.busy === 'true') return // un seul lancement à la fois
+      const month = getMonthToCreate()
+      addAll.dataset.busy = 'true'
+      try {
+        await utils.runAutomation(addAll, () => utils.runSteps([createNdf, () => addExpenses(month)]))
+      } catch (runError) {
+        utils.showError(`Erreur inattendue : ${runError instanceof Error ? runError.message : String(runError)}`)
+      } finally {
+        addAll.dataset.busy = 'false'
+        await check()
+        refreshStatus()
+      }
+    })
+    addAll.addEventListener('mouseenter', () => void check())
+    return Result.ok('')
   }
-  const initDebounced = utils.debounce(async (/** @type {string} */ reason) => {
-    utils.showResult(await init(reason))
-  }, delays.large)
-  initDebounced()
-  utils.onPageChange(initDebounced)
-  utils.onPageMutation(() => {
-    if (elements.createNdfBtn.parentElement) return // already init
-    initDebounced('mutation')
-  })
+  utils.onPageChange(
+    async reason => {
+      utils.showResult(await init(reason))
+    },
+    { events: ['mutation', 'url'], wait: delays.large },
+  )
 }
+/* v8 ignore stop */
 
 if (globalThis.window) TiimeAutoExpenses()
-else module.exports = { createButton }
+else
+  module.exports = {
+    getAddLabel,
+    getButtonStatus,
+    getErrorStatus,
+    getMissingMonth,
+    getNdfLabels,
+    getValidExpenses,
+    isExpenseReportsPage,
+    messages,
+    parseExpenses,
+    parseNdfTitle,
+    validateExpenses,
+  }
