@@ -25,13 +25,7 @@
  * 6. add a `src/my-script.test.ts` importing them, see `src/template.test.ts`
  * 7. run `pnpm run check` to lint, type-check & test everything
  *
- * Available `utils` helpers, see `src/utils.js` for the full list :
- *
- * - dom      : findAll, findFirst, findOne, waitToDetect, hideElement, hideElements, injectStyles, fillLikeHuman, animateCss
- * - flow     : debounce, throttle, sleep, onPageChange
- * - feedback : log, debug, warn, error, showLog, showError, showSuccess, toastInfo, toastSuccess, toastError
- * - string   : capitalize, ellipsis, ellipsisWords, readableString, removeAccents, parsePrice
- * - misc     : copyToClipboard, readClipboard, getRandomNumber, pickRandom, round, rangedScore, tw
+ * All the `utils` helpers (dom, flow, feedback, buttons, automation, clipboard, dates...) are in `src/utils.js`, each method is documented with jsdoc.
  */
 
 // the script id, used as a log prefix and as a css marker, keep it short
@@ -126,11 +120,7 @@ function Template() {
     augmentItems()
   }
   utils.injectStyles(styles)
-  const startDebounced = utils.debounce((/** @type {string} */ reason) => start(reason), startDebounceTime)
-  globalThis.addEventListener('scroll', () => startDebounced('scroll'))
-  utils.onPageChange(() => startDebounced('page-change'))
-  document.addEventListener('DOMContentLoaded', () => startDebounced('dom-loaded'))
-  startDebounced('initial-dom-ready')
+  utils.onPageChange(start, { wait: startDebounceTime }) // runs at start, then on scroll, on url change and on new elements, `start` must be safe to run many times
 }
 
 if (globalThis.window) Template()

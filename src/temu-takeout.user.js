@@ -82,9 +82,7 @@ function TemuTakeout() {
     startTakeout()
   }
   const processDebounceTime = 500
-  const processDebounced = utils.debounce(init, processDebounceTime)
-  processDebounced()
-  utils.onPageChange(processDebounced)
+  utils.onPageChange(init, { events: ['url'], wait: processDebounceTime })
 }
 
 if (globalThis.window) TemuTakeout()

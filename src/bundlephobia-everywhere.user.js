@@ -69,7 +69,7 @@ function BundlephobiaEverywhere() {
     utils.log('found package name :', name)
     injectBadge(name)
   }
-  utils.onPageChange(detectName)
+  utils.onPageChange(detectName, { events: ['url'] })
 }
 
 if (globalThis.window) BundlephobiaEverywhere()

@@ -171,7 +171,7 @@ function G2aBatchCompare() {
     utils.log('got list from clipboard', list)
     injectButton()
   }
-  utils.onPageChange(init)
+  utils.onPageChange(init, { events: ['url'] })
 }
 
 if (globalThis.window) G2aBatchCompare()

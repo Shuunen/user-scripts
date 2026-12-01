@@ -263,25 +263,7 @@ function AmazonGamingAio() {
     hideLuna()
     showGridFlex()
   }
-  const startDebounced = utils.debounce(start, 500)
-
-  utils.onPageChange(() => startDebounced('page-change'))
-
-  /**
-   * Handles page mutations
-   * @param {MutationRecord[]} mutations the mutations that occurred
-   */
-  function onMutation(mutations) {
-    // const { target } = event
-    const element = mutations[0]?.addedNodes[0]
-    if (element === null || element === undefined) return
-    if (!(element instanceof HTMLElement)) return
-    if (element.className.includes('shu-toast')) return
-    utils.debug('mutation detected', mutations[0])
-    startDebounced('mutation')
-  }
-  const observer = new MutationObserver(onMutation)
-  observer.observe(document.body, { childList: true, subtree: true })
+  utils.onPageChange(start, { events: ['mutation', 'url'] })
 }
 
 if (globalThis.window) AmazonGamingAio()

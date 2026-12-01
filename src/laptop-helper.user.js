@@ -474,10 +474,7 @@ function LaptopHelper() {
     clearLinks()
     checkItems()
   }
-  const startDebounced = utils.debounce(start, 500)
-  document.addEventListener('scroll', startDebounced)
-  utils.onPageChange(startDebounced)
-  setTimeout(startDebounced, 1000)
+  utils.onPageChange(start, { events: ['scroll', 'url'] })
 }
 
 if (globalThis.window) LaptopHelper()

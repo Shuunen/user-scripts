@@ -282,7 +282,7 @@ function AmazonPricePerWeight() {
   function init() {
     utils.log('is starting...')
     shadeBadProducts()
-    if (app.processOne) augmentProduct(utils.findFirst(selectors.item))
+    if (app.processOne) augmentProduct(utils.findOne(selectors.item))
     else augmentProducts()
     utils.log('processed', products.length, 'products')
   }

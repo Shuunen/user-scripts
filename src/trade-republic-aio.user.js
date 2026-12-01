@@ -146,25 +146,7 @@ function TradeRepublicAio() {
     injectElements()
     showInvested()
   }
-  const initDebounced = utils.debounce(init, 500)
-  initDebounced()
-  /**
-   * Handles page mutations
-   * @param {MutationRecord[]} mutations the mutations that occurred
-   */
-  function onMutation(mutations) {
-    // const { target } = event
-    const element = mutations[0]?.addedNodes[0]
-    if (element === null || element === undefined) return
-    if (element.nodeName === '#text') return // avoid triggering on our own text nodes edits
-    if (element instanceof HTMLElement && element.className.includes('shu-toast')) return
-    utils.debug('mutation detected', mutations[0])
-    initDebounced()
-  }
-  const observer = new MutationObserver(onMutation)
-  observer.observe(document.body, { childList: true, subtree: true })
-  document.addEventListener('scroll', () => initDebounced())
-  utils.onPageChange(initDebounced)
+  utils.onPageChange(init)
 }
 
 if (globalThis.window) TradeRepublicAio()

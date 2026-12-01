@@ -51,7 +51,7 @@ function GooglePhotosEasyDelete() {
     document.body.addEventListener('keypress', onKeyPress)
     app.init = true
   }
-  utils.onPageChange(init)
+  utils.onPageChange(init, { events: ['url'] })
 }
 
 if (globalThis.window) GooglePhotosEasyDelete()

@@ -118,12 +118,7 @@ function GitlabBadge() {
     animateBadge(todayContributions !== previousContributions)
   }
   const startDebounceTime = 1000
-  const startDebounced = utils.debounce(start, startDebounceTime)
-  globalThis.addEventListener('focus', () => {
-    void start('focus')
-  })
-  globalThis.addEventListener('click', () => startDebounced('click'))
-  utils.onPageChange(() => start('page-change'))
+  utils.onPageChange(start, { events: ['click', 'focus', 'url'], wait: startDebounceTime })
 }
 
 if (globalThis.window) GitlabBadge()

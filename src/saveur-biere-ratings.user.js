@@ -123,7 +123,7 @@ function SaveurBiereRatings() {
     deleteUseless()
     injectRatings()
   }
-  utils.onPageChange(init)
+  utils.onPageChange(init, { events: ['url'] })
 }
 
 if (globalThis.window) SaveurBiereRatings()

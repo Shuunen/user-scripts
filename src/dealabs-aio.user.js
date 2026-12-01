@@ -143,7 +143,7 @@ function DealabsAio() {
   const onFilterChangeDebounced = utils.debounce(onFilterChange, 500)
   function insertFilter() {
     utils.log('insert filter...')
-    const container = utils.findFirst(selectors.dealList)
+    const container = utils.findOne(selectors.dealList)
     if (!container) {
       utils.error('cannot inject excluders without container')
       return

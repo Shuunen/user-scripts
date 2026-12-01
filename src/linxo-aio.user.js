@@ -64,10 +64,7 @@ function LinxoAio() {
     checkWrongCategories()
   }
   const startDebounceTime = 500
-  const startDebounced = utils.debounce(start, startDebounceTime)
-  document.addEventListener('scroll', () => startDebounced())
-  utils.onPageChange(startDebounced)
-  setTimeout(startDebounced, startDebounceTime)
+  utils.onPageChange(start, { events: ['scroll', 'url'], wait: startDebounceTime })
 }
 
 if (globalThis.window) LinxoAio()

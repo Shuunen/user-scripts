@@ -52,11 +52,7 @@ function AuchanAio() {
     enhancePricePerKgReadability()
   }
 
-  const startDebounced = utils.debounce(start, 300)
-  globalThis.addEventListener('focus', () => startDebounced('focus'))
-  globalThis.addEventListener('click', () => startDebounced('click'))
-  globalThis.addEventListener('scroll', () => startDebounced('scroll'))
-  utils.onPageChange(() => startDebounced('page-change'))
+  utils.onPageChange(start, { events: ['click', 'focus', 'scroll', 'url'], wait: 300 })
   utils.injectStyles(`
   .product-thumbnail__attributes {
     font-size: 24px;

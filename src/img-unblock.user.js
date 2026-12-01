@@ -42,10 +42,7 @@ function ImgUnblock() {
     }
   }
   const startDebounceTime = 500
-  const startDebounced = utils.debounce(start, startDebounceTime)
-  utils.log('set scroll listener')
-  document.addEventListener('scroll', () => startDebounced())
-  utils.onPageChange(startDebounced)
+  utils.onPageChange(start, { events: ['scroll', 'url'], wait: startDebounceTime })
 }
 
 if (globalThis.window) ImgUnblock()

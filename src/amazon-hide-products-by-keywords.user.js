@@ -199,7 +199,7 @@ function AmazonHideProductsByKeywords() {
    * Insert the filter in the page
    */
   function insertFilter() {
-    const container = utils.findFirst(selectors.container)
+    const container = utils.findOne(selectors.container)
     if (!container) {
       utils.error('cannot inject filter, did not find left nav container')
       return
@@ -234,7 +234,7 @@ function AmazonHideProductsByKeywords() {
    * Detect a new page
    */
   function detectNewPage() {
-    const firstProduct = utils.findFirst(selectors.productTitle)
+    const firstProduct = utils.findOne(selectors.productTitle)
     if (firstProduct.classList.contains(cls.first)) utils.log('same page')
     else {
       firstProduct.classList.add(cls.first)
