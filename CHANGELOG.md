@@ -33,6 +33,7 @@
 - Add the repo-check schema to its config
 - Stop reporting the compressed size of the files at build time
 - Color the VS Code window from the theme color: title bar, activity bar, status bar, badges and active tab
+- Update the dev dependencies and pnpm (12.25.1), the new oxlint rules are fixed in the code (`=== 0` length checks, `TypeError`, JSDoc `@template` descriptions) and the intentional sequential awaits are documented
 
 ### Removed
 

@@ -449,7 +449,7 @@ class Shuutils {
   }
   /**
    * Get an element that has exactly the wanted text, waiting for the candidates to appear
-   * @template {typeof HTMLElement} T
+   * @template {typeof HTMLElement} T the expected element class, e.g. HTMLButtonElement
    * @param {string} selector the selector of the candidates
    * @param {string} text the exact text of the element
    * @param {T} type the expected element type
@@ -908,7 +908,7 @@ class Shuutils {
     if (!selector || selector.length === 1) this.error('incorrect selector : ', selector)
     const items = Array.prototype.slice.call(scope.querySelectorAll(selector))
     if (items.length > 0 && this.willDebug) this.log('found', items.length, `elements matching "${selector}"`)
-    else if (items.length <= 0 && !canFail) this.warn(`found no elements for selector "${selector}"`)
+    else if (items.length === 0 && !canFail) this.warn(`found no elements for selector "${selector}"`)
     return items
   }
   /**
@@ -924,7 +924,7 @@ class Shuutils {
   }
   /**
    * Get an element of the expected type, as a result
-   * @template {typeof HTMLElement} T
+   * @template {typeof HTMLElement} T the expected element class, e.g. HTMLButtonElement
    * @param {string} selector the css selector to find
    * @param {T} type the expected element type, like HTMLInputElement
    * @param {boolean} willWait if true, will wait for the element to appear
@@ -1029,8 +1029,10 @@ class Shuutils {
     const fileList = Array.isArray(files) ? files : [files]
     for (const file of fileList)
       try {
+        // oxlint-disable-next-line no-await-in-loop -- sequential on purpose, files are loaded one after the other so exports are attached in the given order
         const response = await fetch(baseUrl + file)
         if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        // oxlint-disable-next-line no-await-in-loop -- sequential on purpose, see above
         const tsCode = await response.text()
         // @ts-expect-error Babel is a global variable injected by the @require in the userscript metadata
         const jsCode = globalThis.Babel.transform(tsCode, {
@@ -1039,6 +1041,7 @@ class Shuutils {
         }).code
         const blob = new Blob([jsCode], { type: 'application/javascript' })
         const url = URL.createObjectURL(blob)
+        // oxlint-disable-next-line no-await-in-loop -- sequential on purpose, files are loaded one after the other so exports are attached in the given order
         const module = await import(url)
         URL.revokeObjectURL(url)
         // Attach all exports to this instance

@@ -291,7 +291,7 @@ function getSeedingMetrics(row) {
 /**
  * Build the seeding scorer of a torrents table, the rank index is cached as a cell is rendered for each row, and rebuilt from the current rows once stale
  * the score of a row is computed from the index, not looked up by row, so a row the web ui just replaced or added never reads as 0
- * @param {typeof torrentsTable} table the torrents table
+ * @param {TorrentsTable} table the torrents table
  * @returns {{ getScore: (row: { full_data: { added_on: number, last_activity?: number, uploaded: number } }) => number, listScores: () => number[] }} gives the score of a row, and the scores of all the rows
  */
 function createSeedingScorer(table) {
@@ -331,7 +331,7 @@ const tintedColumns = new WeakSet()
 /**
  * Prefix the native "Last Activity" cells with an age emoji, from the oldest activity to the most recent one
  * the web ui gives the unix time of the last activity, 0 or less when there never was one, which ranks as the oldest
- * @param {typeof torrentsTable} table the torrents table
+ * @param {TorrentsTable} table the torrents table
  * @returns {boolean} true when the column has just been wrapped
  */
 function tintLastActivity(table) {
@@ -373,7 +373,7 @@ function torrentsTableHasAddedColumns() {
 /**
  * Add our columns to the right click menu of the table header, so they can be toggled like the native ones
  * the web ui builds that menu once at startup and calling its setup again stacks a second click handler on the same menu, which toggles every column twice, so the entries are added in place
- * @param {typeof torrentsTable} table the torrents table
+ * @param {TorrentsTable} table the torrents table
  */
 function addHeaderMenuEntries(table) {
   const { menu, options } = table.headerContextMenu
@@ -400,7 +400,7 @@ const sortWiredHeaders = new WeakSet()
  * Make a click on the header of our columns sort the table
  * the web ui binds its header click handlers once at startup, so ours are missing : a single delegated listener on the header row fixes that
  * and it survives the web ui re-creating a header cell, which per-cell listeners would not
- * @param {typeof torrentsTable} table the torrents table
+ * @param {TorrentsTable} table the torrents table
  */
 function wireHeaderSort(table) {
   if (sortWiredHeaders.has(table.fixedTableHeader)) return
@@ -505,6 +505,7 @@ function QbitAio() {
     if (missing.length > 0) {
       utils.debug(`the api kept ${missing.length} trackers, retrying them one by one`)
       // one at a time on purpose, a single bad url should not make the whole retry fail
+      // oxlint-disable-next-line no-await-in-loop -- sequential on purpose, see above
       for (const url of missing) for (const done of await askRemoval(hash, [url])) removed.add(done)
     }
     qBittorrent.PropTrackers.updateData() // refresh the panel instead of waiting for the next sync

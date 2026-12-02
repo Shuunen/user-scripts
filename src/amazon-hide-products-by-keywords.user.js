@@ -128,7 +128,7 @@ function AmazonHideProductsByKeywords() {
    */
   function onExcludersUpdate(fromFilter = false) {
     app.excluders = app.excluders.map(entry => entry.trim().toLowerCase()).filter(entry => entry.length)
-    if (app.excluders.length <= 0) return
+    if (app.excluders.length === 0) return
     utils.log('new excluders :', app.excluders)
     app.filter = app.excluders.join(', ')
     globalThis.localStorage[`${app.id}.filter`] = app.filter

@@ -30,7 +30,7 @@ declare const Appwrite: typeof import('appwrite')
  * Objects exposed by the qBittorrent web ui on the page, only the bits used by qbit-aio are declared here
  * @see https://github.com/qbittorrent/qBittorrent/tree/master/src/webui/www/private
  */
-declare const torrentsTable: {
+declare type TorrentsTable = {
   columns: TorrentsTableColumn[] & Record<string, TorrentsTableColumn | undefined>
   getCurrentTorrentID: () => string | undefined
   headerContextMenu: { menu: HTMLElement; options: { actions: Record<string, () => void> } }
@@ -42,6 +42,8 @@ declare const torrentsTable: {
   showColumn: (name: string, show: boolean) => void
   updateTableHeaders: () => void
 }
+
+declare const torrentsTable: TorrentsTable
 
 /** A column of the qBittorrent torrents table, `getRowValue` & `updateTd` are meant to be overridden */
 declare type TorrentsTableColumn = {
