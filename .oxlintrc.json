@@ -111,6 +111,8 @@
         "require-top-level-describe": "off",
         "vitest/consistent-test-it": "off",
         "vitest/max-expects": "off",
+        "vitest/padding-around-all": "off",
+        "vitest/padding-around-expect-groups": "off",
         "vitest/no-conditional-expect": "off",
         "vitest/no-conditional-in-test": "off",
         "vitest/prefer-expect-assertions": "off",

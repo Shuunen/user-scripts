@@ -113,7 +113,7 @@ function DealabsAio() {
   /** @param {boolean} [isFromFilter] Indicate if the update comes from the filter or not */
   function onExcludersUpdate(isFromFilter = false) {
     excluders = excluders.map(entry => entry.trim().toLowerCase()).filter(entry => entry.length)
-    if (excluders.length <= 0) return
+    if (excluders.length === 0) return
     utils.log('new excluders :', excluders)
     filter = excluders.join(', ')
     globalThis.localStorage[`${utils.id}.filter`] = filter

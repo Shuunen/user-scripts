@@ -37,7 +37,7 @@ async function getNbContributions() {
   const json = await data.json()
   const nb = Object.values(json).at(-1)
   if (!nb) throw new Error('No contribution found')
-  if (typeof nb !== 'number') throw new Error('Contribution found but not a number')
+  if (typeof nb !== 'number') throw new TypeError('Contribution found but not a number')
   return nb
 }
 
