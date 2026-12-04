@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-### Fixed
+## [2.7.0] - 2026-12-03
+
+### Fixed in 2.7.0
 
 - The userscripts helper `warn` now logs to the console, it used to log nothing
 - `pickDate` reads any month label (case, accents, abbreviations), ignores the days of the neighbour months and re-reads the calendar title at each step
@@ -10,7 +12,7 @@
 - tiime-auto-expenses : no more double run on double click, unexpected errors are shown, an empty list is valid, and a month skipped long ago is no longer proposed forever
 - Shuutils version is back in sync with package.json (2.7.0)
 
-### Added
+### Added in 2.7.0
 
 - Shuutils automation helpers, reusable in any userscript : `startAutomation` / `stopAutomation` / `endAutomation` / `runAutomation` (fake cursor, highlight on the targeted field, big stop button and escape key), `pointAt`, `clickLikeHuman`, `clickElement`, `clickByText`, `fillField`, `pickDate` and `checkSelectors`
 - Shuutils shared buttons : `createButton`, `styleButton`, `updateButton` and a `theme`, so the user scripts do not design their own buttons anymore
@@ -18,7 +20,7 @@
 - Shuutils small helpers : `animateSpawn`, `bringToFront`, `isReducedMotion`, `findByText`, `getElementByText`, `pause`, `plural`, `monthNames`, `getLastDay`, `getMonthLabel` and `formatDate`
 - A lint rule that checks `Shuutils.version` has the same value as the version of `package.json`
 
-### Changed
+### Changed in 2.7.0
 
 - Shuutils `runSteps` gives the value of each step to the next one, returns the last result and stops by itself when the user stops the running automation
 - All the user scripts use `utils.onPageChange` instead of their own scroll, url and mutation listeners, the former `onPageChange` is renamed `onUrlChange`
@@ -35,7 +37,7 @@
 - Color the VS Code window from the theme color: title bar, activity bar, status bar, badges and active tab
 - Update the dev dependencies and pnpm (12.25.1), the new oxlint rules are fixed in the code (`=== 0` length checks, `TypeError`, JSDoc `@template` descriptions) and the intentional sequential awaits are documented
 
-### Removed
+### Removed in 2.7.0
 
 - Shuutils `findFirst`, it was the same as `findOne`, the 3 scripts that used it are migrated
 
